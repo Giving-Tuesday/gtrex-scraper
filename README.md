@@ -64,10 +64,10 @@ scraper = GoogleScholarScraper()
 results = scraper.get_search_results("philanthropy")
 
 # Parse results into DataFrame
-df = scraper.parse_search_results(results)
+scraper.parse_search_results()
 
 # Enrich with Zotero metadata
-zotero_df = scraper.get_zotero_metadata(df)
+scraper.get_zotero_metadata()
 ```
 
 ## Requirements

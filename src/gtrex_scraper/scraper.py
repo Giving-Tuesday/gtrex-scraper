@@ -6,11 +6,11 @@ from concurrent.futures import as_completed
 from typing import Dict, List, Optional
 from urllib.parse import unquote
 
-import aiohttp
 import numpy as np
 import openai
 import pandas as pd
 import requests
+from tqdm import tqdm
 from bs4 import BeautifulSoup, SoupStrainer
 from dotenv import load_dotenv
 from requests_futures.sessions import FuturesSession
@@ -36,11 +36,43 @@ class GoogleScholarScraper:
         self.client = openai.AsyncClient()
         self.article_citation_id_pat = re.compile(r"&d=(\d+)")
         self.author_citation_id_pat = re.compile(r"/citations\?user=(.*?)&")
+        self.num_results_pat = re.compile(r"(\d{1,3}(?:,\d{3})*) results")
         self.url = 'https://scholar.google.com/scholar'
         self.headers = {
             'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         }
         self.strainer = SoupStrainer("div", id='gs_res_ccl')
+
+    def _get_total_results(self, search_term: str) -> int:
+        """
+        Get the total number of results for a search query.
+        
+        Args:
+            search_term: The search query string
+            
+        Returns:
+            Total number of results, or 0 if no results found
+        """
+        params = {
+            'hl': 'en',
+            'as_sdt': '0,5',
+            'num': '1',  # Only need first result to get total count
+            'q': search_term,
+            'oq': '',
+            'start': '1000' # most accurate number is on the last page of results and onwards
+        }
+        
+        with requests.Session() as session:
+            resp = session.get(self.url, headers=self.headers, params=params)
+            if resp.status_code == 200:
+                soup = BeautifulSoup(resp.text, features="lxml")
+                num_results_div = soup.find("div", id='gs_ab_md')
+                if num_results_div:
+                    num_results_string = num_results_div.find("div", class_='gs_ab_mdw').text
+                    if match := self.num_results_pat.search(num_results_string):
+                        num_results = int(match.group(1).replace(',', ''))
+                        return num_results
+
 
     def get_search_results(self, search_term: str) -> List[BeautifulSoup]:
         """
@@ -52,6 +84,15 @@ class GoogleScholarScraper:
         Returns:
             List of BeautifulSoup objects containing the parsed search results
         """
+        total_results = self._get_total_results(search_term)
+        total_results = min(total_results, 1000) # Google Scholar caps at 1000
+        if total_results == 0:
+            print("No results found")
+            return []
+            
+        print(f"Found {total_results} results")
+        num_pages = (total_results + 19) // 20  # Ceiling division to get number of pages
+        
         params_list = [{
             'hl': 'en',
             'as_sdt': '0,5',
@@ -59,18 +100,20 @@ class GoogleScholarScraper:
             'q': search_term,
             'oq': '',
             'start': str(x)
-        } for x in range(0, 1000, 20)]  # Google Scholar only shows first 1000 results
+        } for x in range(0, num_pages * 20, 20)]
         
         search_results = []
         failed_params = []
         
         # First attempt
-        with FuturesSession(max_workers=10) as session:
+        with FuturesSession(max_workers=20) as session:
+            session.headers.update(self.headers)
             session.mount('https://scholar.google.com/', self.gateway)
-            futures = [session.get(self.url, headers=self.headers, params=params) 
+            futures = [session.get(self.url, params=params) 
                       for params in params_list]
             futures_to_index = {future: idx for idx, future in enumerate(futures)}
             
+            progress_bar = tqdm(total=len(futures), desc="Fetching search results", colour="green")
             for future in as_completed(futures):
                 try:
                     resp = future.result()
@@ -84,22 +127,30 @@ class GoogleScholarScraper:
                 except Exception:
                     page_num = futures_to_index[future]
                     failed_params.append((params_list[page_num], page_num))
+                progress_bar.update(1)
+            progress_bar.close()
         
         # Retry failed requests
         if failed_params:
-            print(f"Retrying {len(failed_params)} failed requests...")
+            print(f"\nRetrying {len(failed_params)} failed requests...")
+            successful_retries = 0
             with FuturesSession(max_workers=5) as session:  # Lower concurrency for retries
                 session.mount('https://scholar.google.com/', self.gateway)
                 retry_futures = [session.get(self.url, headers=self.headers, params=params) 
                                for params, _ in failed_params]
+                retry_progress = tqdm(total=len(retry_futures), desc="Retrying failed requests", colour="green")
                 for future, (_, page_num) in zip(as_completed(retry_futures), failed_params):
                     try:
                         resp = future.result()
                         if resp.status_code < 400 or resp.status_code >= 500:  # Accept anything but 4xx
                             resp.page_number = page_num  # Add page number to response object
                             search_results.append(resp)
+                            successful_retries += 1
                     except Exception:
                         continue
+                    retry_progress.update(1)
+                retry_progress.close()
+            print(f"\nSuccessfully retried {successful_retries} out of {len(failed_params)} failed requests")
                     
         # Convert responses to soup objects and add page number attribute
         soups = []
@@ -109,26 +160,21 @@ class GoogleScholarScraper:
             soups.append(soup)
 
         self.search_results = soups
-        return soups
 
-    def parse_search_results(self, search_results: List[BeautifulSoup]) -> pd.DataFrame:
+    def parse_search_results(self) -> pd.DataFrame:
         """
         Parse search results into a pandas DataFrame.
-        
-        Args:
-            search_results: List of BeautifulSoup objects containing search results
             
         Returns:
             pandas DataFrame containing parsed search results
         """
         dfs = [pd.DataFrame(self._parse_result_page(page_response)) 
-               for page_response in search_results]
+               for page_response in self.search_results]
         df = pd.concat(dfs, ignore_index=True)
         mask = df['id'].isna()
         df = pd.concat([df[mask], df[~mask].drop_duplicates(subset=['id', 'link'])]).reset_index(drop=True)
         df['doi'] = df['link'].str.extract(r"(10\.[^/]*(?:/[^/]*)?)")
         self.parsed_results = df
-        return df
 
     async def parse_results_with_openai(
         self, 
@@ -283,13 +329,10 @@ From the provided author information and description text, extract:
 
         return parsed_data
 
-    def get_zotero_metadata(self, df: pd.DataFrame) -> pd.DataFrame:
+    def get_zotero_metadata(self) -> pd.DataFrame:
         """
         Get metadata from Zotero translation server for DOIs in the DataFrame.
         
-        Args:
-            df: DataFrame containing DOIs in a 'doi' column
-            
         Returns:
             DataFrame containing Zotero metadata for the DOIs
         """
@@ -300,10 +343,11 @@ From the provided author information and description text, extract:
             raise ConnectionError("Zotero translation server is not running. Start it with 'npm start' in the translation-server directory")
         
         zotero_results = []
+        results_with_doi = self.parsed_results.dropna(subset=['doi']).reset_index(drop=True)
         with FuturesSession(max_workers=10) as session:
-            for i, row in df.dropna(subset=['doi']).iterrows():
+            for i, row in results_with_doi.iterrows():
                 if i % 20 == 0:
-                    print(f"{i}/{len(df)}")
+                    print(f"{i}/{len(results_with_doi)}")
                 futures = [session.post('http://127.0.0.1:1969/search', 
                                      headers={'Content-Type': 'text/plain'}, 
                                      data=row['doi'])]
@@ -315,7 +359,7 @@ From the provided author information and description text, extract:
         successes = [response.json()[0] for response in zotero_results if response.status_code == 200]
         zotero_df = pd.json_normalize(successes)
         self.zotero_metadata = zotero_df
-        return zotero_df
+
 
     def __del__(self):
         """Cleanup method to stop the API gateway when the scraper is destroyed."""
