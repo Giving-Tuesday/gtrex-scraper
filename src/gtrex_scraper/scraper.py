@@ -338,6 +338,7 @@ From the provided author information and description text, extract:
         mask = df['id'].isna()
         df = pd.concat([df[mask], df[~mask].drop_duplicates(subset=['id', 'link'])]).reset_index(drop=True)
         df['doi'] = df['link'].str.extract(self.doi_pat)
+        df['cited_by'] = df['cited_by'].str.replace("Cited by ",'').astype(float)
         self.parsed_results = df
 
     def get_zotero_metadata(self) -> pd.DataFrame:
@@ -401,6 +402,7 @@ From the provided author information and description text, extract:
         self.failed_dates = df.loc[df['temp_date'].isna(),'date'].dropna().unique().tolist()
         print(f"Failed to parse the following dates:\n{chr(10).join(self.failed_dates)}")
         df["date"] = df.pop("temp_date")
+        df['tags'] = df['tags'].map(lambda x: np.nan if x in [[],'[]'] else x)
 
         df["domain"] = df["url"].apply(lambda x: urlparse(x).netloc.replace("www.", ""))
         
