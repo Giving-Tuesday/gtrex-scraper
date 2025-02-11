@@ -19,6 +19,7 @@ dependencies = [
     "requests-ip-rotator (>=1.0.14,<2.0.0)",
     "lxml (>=5.3.0,<6.0.0)",
     "setuptools (>=75.8.0,<76.0.0)",
+    "curl-cffi (>=0.7.4,<0.8.0)",
 ]
 
 
