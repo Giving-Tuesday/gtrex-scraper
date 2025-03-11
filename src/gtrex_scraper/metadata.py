@@ -13,13 +13,14 @@ class MetadataExtractor:
 
     @staticmethod
     def get_soup(record):
-        response = requests.get(record["url"])
+        headers = {'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',}
+        response = requests.get(record["url"], headers=headers)
         if response.status_code != 200:
-            response = curl_requests.get(record["url"],impersonate='safari')
+            response = curl_requests.get(record["url"],impersonate='safari',headers=headers)
             if response.status_code != 200:
                 return {"key": record["key"], "domain" : record["domain"], "soup": BeautifulSoup(), "fail": True}
         return {"key": record["key"], "domain" : record["domain"], "soup": BeautifulSoup(response.text,'lxml'), "fail": False}
-
+    
     @staticmethod
     def find_largest_dict(s):
         stack = []
@@ -56,6 +57,7 @@ class MetadataExtractor:
         "emerald.com": lambda soup: soup.find("section",id='abstract').get_text(strip=True) if soup.find("section",id='abstract') else None,
         "degruyter.com": lambda soup: soup.find("h3",string='About this book').parent.get_text(strip=True) if soup.find("h3",string='About this book') else None,
         "journals.aom.org": lambda soup: soup.find("div",class_='abstractSection').get_text(strip=True) if soup.find("div",class_='abstractSection') else None,
+        "sciencedirect.com": lambda soup: soup.find("div",id='abstracts').get_text(strip=True) if soup.find("div",id='abstracts') else None,
 
     })
 
@@ -73,6 +75,7 @@ class MetadataExtractor:
         "emerald.com": lambda soup: soup.find('meta',{'name':'dc.Subject'})['content'].split(",") if soup.find('meta',{'name':'dc.Subject'}) else None,
         "degruyter.com": lambda soup: soup.find("meta",{'name':'citation_keywords'})['content'].split("; ") if soup.find("meta",{'name':'citation_keywords'}) else None,
         "journals.aom.org": lambda soup: soup.find('meta',{'name':'dc.Subject'})['content'].split("; ") if soup.find('meta',{'name':'dc.Subject'}) else None,
+        "sciencedirect.com": lambda soup: [keyword.get_text() for keyword in soup.find_all('div',class_='keyword')] if soup.find_all('div',class_='keyword') else None
     })
 
     def __init__(self):
@@ -98,7 +101,7 @@ class MetadataExtractor:
         abstract_records = df[(df['domain'].isin(MetadataExtractor.ABSTRACT_EXTRACTORS)) & (df['abstractNote'].isna())].to_dict(orient='records')
         keyword_records = df[(df['domain'].isin(MetadataExtractor.KEYWORD_EXTRACTORS)) & (df['tags'].isna())].to_dict(orient='records')
 
-        with ThreadPoolExecutor(max_workers=20) as executor:
+        with ThreadPoolExecutor(max_workers=5) as executor:
             articles = list(executor.map(self.get_soup, keyword_records))
 
         article_info = []

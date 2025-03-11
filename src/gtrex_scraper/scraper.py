@@ -339,6 +339,9 @@ From the provided author information and description text, extract:
         df = pd.concat([df[mask], df[~mask].drop_duplicates(subset=['id', 'link'])]).reset_index(drop=True)
         df['doi'] = df['link'].str.extract(self.doi_pat)
         df['cited_by'] = df['cited_by'].str.replace("Cited by ",'').astype(float)
+        df["domain"] = df["link"].apply(lambda x: urlparse(x).netloc.replace("www.", "") if pd.notna(x) else x)
+        df['doi'] = df['doi'].apply(lambda x: f"https://doi.org/{x}" if pd.notna(x) else None)
+        df['url'] = df['doi'].fillna(df['link'])
         self.parsed_results = df
 
     def get_zotero_metadata(self) -> pd.DataFrame:
@@ -355,14 +358,18 @@ From the provided author information and description text, extract:
             raise ConnectionError("Zotero translation server is not running. Start it with 'npm start' in the translation-server directory")
         
         zotero_results = []
-        results_with_doi = self.parsed_results.dropna(subset=['doi']).reset_index(drop=True)
+        # results_with_doi = self.parsed_results.dropna(subset=['doi']).reset_index(drop=True)
+        results_with_url = self.parsed_results.dropna(subset=['url']).reset_index(drop=True)
         with FuturesSession(max_workers=10) as session:
-            for i, row in results_with_doi.iterrows():
+            for i, row in results_with_url.iterrows():
                 if i % 100 == 0:
-                    print(f"{i}/{len(results_with_doi)}")
-                futures = [session.post('http://127.0.0.1:1969/search', 
+                    print(f"{i}/{len(results_with_url)}")
+                # futures = [session.post('http://127.0.0.1:1969/search', 
+                #                      headers={'Content-Type': 'text/plain'}, 
+                #                      data=row['doi'])]
+                futures = [session.post('http://127.0.0.1:1969/web', 
                                      headers={'Content-Type': 'text/plain'}, 
-                                     data=row['doi'])]
+                                     data=row['url'])]
                 for future in as_completed(futures):
                     resp = future.result()
                     zotero_results.append(resp)
@@ -383,9 +390,16 @@ From the provided author information and description text, extract:
             formats = [
                 '%Y-%m-%d', # "2023-01-05"
                 '%Y/%-m/%-d', # "2023/1/5"
+                '%Y/%m/%d', # 2023/01/05
                 '%m/%Y', # "01/2023"
                 '%Y', # "2023"
                 '%-m/%Y', # "1/2023"
+                '%b %d, %Y', # "Jan 05, 2023"
+                '%B %d, %Y', # "January 05, 2023"
+                '%Y/%-m', # '2023/5'
+                '%Y/%m', # '2023/05'
+                '%Y-%m', # 2023-05
+                '%B %Y', # 'January 2023'
             ]
             for fmt in formats:
                 try:
@@ -404,7 +418,7 @@ From the provided author information and description text, extract:
         df["date"] = df.pop("temp_date")
         df['tags'] = df['tags'].map(lambda x: np.nan if x in [[],'[]'] else x)
 
-        df["domain"] = df["url"].apply(lambda x: urlparse(x).netloc.replace("www.", ""))
+        df["domain"] = df["url"].apply(lambda x: urlparse(x).netloc.replace("www.", "") if pd.notna(x) else x)
         
         self.cleaned_zotero_metadata = df
         return df
