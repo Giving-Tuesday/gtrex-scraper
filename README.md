@@ -43,12 +43,18 @@ AWS_SECRET_ACCESS_KEY=
 OPENAI_API_KEY=
 ```
 
-4. Start the Zotero translation server:
+4. Apply the patch to fix compatibility with newer Node.js versions:
+```shell
+./setup.sh
+```
+
+5. Start the Zotero translation server:
 ```shell
 cd translation-server
-npm install
 npm start
 ```
+
+> **Note**: If you encounter errors with the translation server on newer Node.js versions (v16+), the setup script applies a patch to fix compatibility issues with the `config` package.
 
 ## Usage
 
