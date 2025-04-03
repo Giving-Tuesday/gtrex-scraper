@@ -37,7 +37,7 @@ class GoogleScholarScraper:
         self.article_citation_id_pat = re.compile(r"&d=(\d+)")
         self.author_citation_id_pat = re.compile(r"/citations\?user=(.*?)&")
         self.doi_pat = re.compile(r"(10\.[^/]*(?:/[^/]*)?)")
-        self.num_results_pat = re.compile(r"(\d{1,3}(?:,\d{3})*) results")
+        self.num_results_pat = re.compile(r"(\d{1,3}(?:[.,]\d{3})*) results")
         self.url = 'https://scholar.google.com/scholar'
         self.headers = {
             'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -64,6 +64,9 @@ class GoogleScholarScraper:
         }
         
         with requests.Session() as session:
+            initial_response = requests.get("https://scholar.google.com")
+            if "NID" in initial_response.cookies:
+                session.cookies.update({ "NID": initial_response.cookies["NID"]})
             resp = session.get(self.url, headers=self.headers, params=params)
             if resp.status_code == 200:
                 soup = BeautifulSoup(resp.text, features="lxml")
@@ -77,7 +80,7 @@ class GoogleScholarScraper:
                 if num_results_div:
                     num_results_string = num_results_div.find("div", class_='gs_ab_mdw').text
                     if match := self.num_results_pat.search(num_results_string):
-                        num_results = int(match.group(1).replace(',', ''))
+                        num_results = int(match.group(1).replace(',', '').replace('.', ''))
                         return num_results
 
 
@@ -387,6 +390,21 @@ From the provided author information and description text, extract:
             Dataframe containing cleaned Zotero metadata table
         """
         def parse_dates(date):
+            # Handle special cases with zeros for month and/or day
+            if isinstance(date, str):
+                # Match patterns like YYYY/00/00 or YYYY/MM/00
+                year_month_day_zeros = re.match(r'(\d{4})/(\d{2})/(\d{2})', date)
+                if year_month_day_zeros:
+                    year, month, day = year_month_day_zeros.groups()
+                    
+                    # If both month and day are 00, make it January 1 of that year
+                    if month == '00' and day == '00':
+                        return pd.to_datetime(f"{year}-01-01")
+                    
+                    # If only day is 00, make it the first of the given month and year
+                    elif day == '00' and month != '00':
+                        return pd.to_datetime(f"{year}-{month}-01")
+            
             formats = [
                 '%Y-%m-%d', # "2023-01-05"
                 '%Y/%-m/%-d', # "2023/1/5"
@@ -400,6 +418,8 @@ From the provided author information and description text, extract:
                 '%Y/%m', # '2023/05'
                 '%Y-%m', # 2023-05
                 '%B %Y', # 'January 2023'
+                "%Y %b %d", # '2023 Jan 05',
+                "%Y-%m-%dT%H:%M:%SZ", # '2023-01-05T00:00:00Z'
             ]
             for fmt in formats:
                 try:
@@ -414,7 +434,8 @@ From the provided author information and description text, extract:
         df[['start_page', 'end_page']] = df['pages'].str.split('-', expand=True)
         df['temp_date'] = df['date'].apply(parse_dates)
         self.failed_dates = df.loc[df['temp_date'].isna(),'date'].dropna().unique().tolist()
-        print(f"Failed to parse the following dates:\n{chr(10).join(self.failed_dates)}")
+        if self.failed_dates:
+            print(f"Failed to parse the following dates:\n{chr(10).join(self.failed_dates)}")
         df["date"] = df.pop("temp_date")
         df['tags'] = df['tags'].map(lambda x: np.nan if x in [[],'[]'] else x)
 
