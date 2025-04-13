@@ -170,3 +170,11 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 .DS_Store
+*.csv
+*.pkl
+*.json
+*.pdf
+
+# Ignore all files in notebooks directory except .gitkeep
+notebooks/*
+!notebooks/.gitkeep

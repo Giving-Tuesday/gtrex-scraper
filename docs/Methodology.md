@@ -1,0 +1,16 @@
+Ways of obtaining metadata:
+- Google Scholar information
+- [Zotero translation server](https://github.com/zotero/translation-server)
+- API calls to:
+  - scholarly metadata platforms ([CrossRef](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) and [OpenAlex](https://docs.openalex.org/how-to-use-the-api/api-overview))
+  - journal speciic APIs ([JSTOR](https://labs.jstor.org/developers/) and [SSRN](https://www.ssrn.com/index.cfm/en/))
+- HTML meta tags using [known tags from metadata standards](https://div.div1.com.au/div-thoughts/div-commentaries/66-div-commentary-metadata#_HTML-meta-tags) including:
+  - [Dublin Core](https://www.dublincore.org/specifications/dublin-core/dcmi-terms/) (`dc.` and `dcterms.`)
+  - [Highwire Press](https://www.highwirepress.com/) (`citation_`)
+  - [Open Graph](https://ogp.me/) (`og:`)
+  - [Eprints](https://wiki.eprints.org/w/Metadata) (`eprints.`)
+  - [PRISM](https://www.w3.org/submissions/prism/) (`prism:`)
+  - [BE Press](https://digitalcommons.bepress.com/cgi/viewcontent.cgi?article=1095&context=reference&httpsredir=1&referer=&utm_source=chatgpt.com) (`bepress:`)
+- Dedicated HTML parsers for the each of the most popular journals using known locations for abstracts, authors, and other metadata
+- Extraction of JSON-LD and similar structured semantic data
+- Downlaoding article PDFs and using [Grobid](https://github.com/kermitt2/grobid) to extract metadata
