@@ -1,0 +1,47 @@
+"""
+base_extractor.py
+
+Defines an abstract base class for all extractor implementations.
+An extractor is responsible for extracting metadata from content (e.g., HTML, JSON-LD, etc.).
+"""
+
+from abc import ABC, abstractmethod
+from typing import Dict, Any, Optional
+
+class BaseExtractor(ABC):
+    """
+    Abstract base class for extractors. Each extractor must implement:
+      1. can_extract(url, content) -> bool
+      2. extract(url, content) -> dict
+    """
+    
+    @abstractmethod
+    def can_extract(self, url: str, content: Any) -> bool:
+        """
+        Determines if this extractor can extract metadata from the given content.
+        For example, a JSON-LD extractor might check if the content contains
+        JSON-LD script tags.
+        
+        Args:
+            url: The URL from which the content was fetched (useful for domain-specific logic).
+            content: The content to analyze, typically HTML as a string or BeautifulSoup object.
+            
+        Returns:
+            bool: True if this extractor can extract metadata, False otherwise.
+        """
+        pass
+
+    @abstractmethod
+    def extract(self, url: str, content: Any) -> Optional[Dict[str, Any]]:
+        """
+        Performs the actual metadata extraction from the content. Returns a dictionary
+        containing the extracted metadata or None if extraction fails.
+        
+        Args:
+            url: The URL from which the content was fetched.
+            content: The content to extract metadata from.
+            
+        Returns:
+            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None.
+        """
+        pass

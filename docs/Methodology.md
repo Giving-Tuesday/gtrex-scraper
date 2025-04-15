@@ -9,8 +9,8 @@ Ways of obtaining metadata:
   - [Highwire Press](https://www.highwirepress.com/) (`citation_`)
   - [Open Graph](https://ogp.me/) (`og:`)
   - [Eprints](https://wiki.eprints.org/w/Metadata) (`eprints.`)
-  - [PRISM](https://www.w3.org/submissions/prism/) (`prism:`)
-  - [BE Press](https://digitalcommons.bepress.com/cgi/viewcontent.cgi?article=1095&context=reference&httpsredir=1&referer=&utm_source=chatgpt.com) (`bepress:`)
+  - [PRISM](https://www.w3.org/submissions/prism/) (`prism.`)
+  - [BE Press](https://digitalcommons.bepress.com/cgi/viewcontent.cgi?article=1095&context=reference&httpsredir=1&referer=&utm_source=chatgpt.com) (`bepress_`)
 - Dedicated HTML parsers for the each of the most popular journals using known locations for abstracts, authors, and other metadata
 - Extraction of JSON-LD and similar structured semantic data
 - Downlaoding article PDFs and using [Grobid](https://github.com/kermitt2/grobid) to extract metadata

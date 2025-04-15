@@ -1,15 +1,24 @@
+"""
+logging_setup.py
+
+Configures logging for the application with consistent formatting and output options.
+"""
+
 import logging
 from pathlib import Path
+from typing import Optional
 
-from gtrex_scraper.utils import PROJECT_DIR
+from .utils import PROJECT_DIR
 
 # Default log file in the root directory
 DEFAULT_LOG_FILE = PROJECT_DIR / "scraper.log"
 
-
 class SearchTermFilter(logging.Filter):
-    """Filter that adds search term to log records"""
-    def __init__(self, name='', search_term='N/A'):
+    """
+    Filter that adds search term to log records.
+    This allows associating log messages with specific search terms.
+    """
+    def __init__(self, name: str = '', search_term: str = 'N/A'):
         super().__init__(name)
         self.search_term = search_term
         
@@ -17,16 +26,19 @@ class SearchTermFilter(logging.Filter):
         record.search_term = self.search_term
         return True
 
-
 class CustomFormatter(logging.Formatter):
-    """Custom formatter that handles missing search_term attribute"""
+    """
+    Custom formatter that handles missing search_term attribute.
+    """
     def format(self, record):
         if not hasattr(record, 'search_term'):
             record.search_term = 'N/A'
         return super().format(record)
 
-def setup_logger(name=__name__, log_level=logging.DEBUG, log_file=DEFAULT_LOG_FILE):
-    """Configure and return a logger with consistent settings
+def setup_logger(name: str = __name__, log_level: int = logging.DEBUG, 
+                 log_file: Optional[Path] = DEFAULT_LOG_FILE):
+    """
+    Configure and return a logger with consistent settings.
     
     Args:
         name: Logger name (usually __name__ from the calling module)
@@ -34,7 +46,7 @@ def setup_logger(name=__name__, log_level=logging.DEBUG, log_file=DEFAULT_LOG_FI
         log_file: Optional path to a log file
         
     Returns:
-        Configured logger instance
+        logging.Logger: Configured logger instance
     """
     # Get or create logger
     logger = logging.getLogger(name)
@@ -49,6 +61,9 @@ def setup_logger(name=__name__, log_level=logging.DEBUG, log_file=DEFAULT_LOG_FI
         
         # Add file handler if specified
         if log_file:
+            # Ensure directory exists
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            
             file_handler = logging.FileHandler(log_file)
             file_handler.setFormatter(formatter)
             file_handler.setLevel(log_level)
@@ -57,13 +72,14 @@ def setup_logger(name=__name__, log_level=logging.DEBUG, log_file=DEFAULT_LOG_FI
         # Add console handler
         console_handler = logging.StreamHandler()
         console_handler.setFormatter(formatter)
-        console_handler.setLevel(logging.WARNING)  # Only WARNING and above
+        console_handler.setLevel(logging.WARNING)  # Only WARNING and above to console
         logger.addHandler(console_handler)
     
     return logger
 
-
 def configure_third_party_loggers():
-    """Configure third-party loggers to reduce noise"""
-    for lib in ['botocore', 'boto3', 'urllib3']:
+    """
+    Configure third-party loggers to reduce noise.
+    """
+    for lib in ['botocore', 'boto3', 'urllib3', 'patchright', 'asyncio']:
         logging.getLogger(lib).setLevel(logging.WARNING)

@@ -1,0 +1,408 @@
+"""
+zotero_extractor.py
+
+A specialized extractor for fetching and cleaning metadata from the Zotero translation server.
+This extractor handles communication with the locally running translation server
+and processes the returned data.
+"""
+
+import asyncio
+import re
+import html
+import numpy as np
+from typing import Dict, List, Any
+from urllib.parse import urlparse
+import pandas as pd
+import requests
+from requests_futures.sessions import FuturesSession
+
+from gtrex_scraper.utils.utils import has_value, is_empty_or_nan
+
+from .base_extractor import BaseExtractor
+from ..utils.logging_setup import setup_logger
+
+logger = setup_logger(name=__name__)
+
+class ZoteroExtractor(BaseExtractor):
+    """
+    Extractor that communicates with the Zotero translation server to fetch
+    metadata for academic publications.
+
+    """
+
+    @classmethod
+    def extract_batch(cls, urls_or_df, translation_server_url: str = "http://127.0.0.1:1969", max_workers: int = 10) -> pd.DataFrame:
+        """
+        Extract metadata for multiple URLs in parallel.
+        
+        Args:
+            urls_or_df: Either a list of URLs or a DataFrame with a 'url' column
+            translation_server_url: URL of the local Zotero translation server
+            max_workers: Maximum number of parallel workers
+            
+        Returns:
+            pd.DataFrame: DataFrame containing metadata for all URLs
+        """
+        # Check if Zotero translation server is running
+        try:
+            requests.get(translation_server_url)
+        except requests.ConnectionError:
+            raise ConnectionError(f"Zotero translation server is not running at {translation_server_url}. "
+                                "Start it with 'npm start' in the translation-server directory")
+        
+        # Convert DataFrame to list of URLs if needed
+        if isinstance(urls_or_df, pd.DataFrame):
+            # If it's a DataFrame, extract the URLs and keep track of the original indices
+            df = urls_or_df.copy()
+            urls_with_indices = [(url, i) for i, url in df['url'].dropna().items() if isinstance(url, str)]
+            urls = [url for url, _ in urls_with_indices]
+            indices = [i for _, i in urls_with_indices]
+        else:
+            # If it's a list of URLs, use them directly
+            urls = urls_or_df
+            indices = list(range(len(urls)))
+        
+        results = []
+        
+        with FuturesSession(max_workers=max_workers) as session:
+            futures = []
+            
+            for i, url in zip(indices, urls):
+                # Skip non-string URLs (like NaN values)
+                if not isinstance(url, str) or not url:
+                    continue
+                    
+                future = session.post(
+                    f"{translation_server_url}/web",
+                    headers={'Content-Type': 'text/plain'},
+                    data=url.encode('utf-8'),
+                )
+                futures.append((future, i, url))
+            
+            total_urls = len(futures)
+            successful_urls = 0
+            processed_urls = 0
+            
+            logger.info(f"Processing {total_urls} URLs with Zotero translation server")
+            
+            for future, i, url in futures:
+                try:
+                    response = future.result()
+                    
+                    if response.status_code == 200:
+                        data = response.json()
+                        if data:
+                            zotero_data = data[0]
+                            # Add index to link back to original data
+                            zotero_data['original_index'] = i
+                            zotero_data['url'] = url
+                            results.append(zotero_data)
+                            successful_urls += 1
+                except Exception:
+                    # Silently ignore errors
+                    pass
+                
+                processed_urls += 1
+                # Log progress every 10% or at least every 10 URLs
+                log_interval = max(total_urls // 10, 10)
+                if processed_urls % log_interval == 0 or processed_urls == total_urls:
+                    logger.info(f"Processed {processed_urls}/{total_urls} URLs ({processed_urls/total_urls:.0%})")
+            
+            # Log final summary
+            logger.info(f"Completed processing {total_urls} URLs: {successful_urls} successful, {total_urls - successful_urls} failed")
+        
+        if not results:
+            return pd.DataFrame()
+            
+        # Convert to DataFrame
+        df = pd.json_normalize(results)
+        if 'doi' not in df.columns and 'DOI' in df.columns:
+            df['doi'] = df['DOI']
+            df = df.drop(columns=['DOI'])
+
+        if 'extra' in df.columns:
+            df['doi'] = df['doi'].combine_first(df['extra'].str.extract(cls.doi_pat)[0])
+        
+        # Parse dates
+        if 'date' in df.columns:
+            df['date'] = df['date'].apply(cls._parse_date)
+        
+        if 'doi' in df.columns:
+            # Extract the DOI number without the URL prefix for DOIs that are URLs
+            mask = df['doi'].notna() & df['doi'].str.startswith(('https://', 'http://'))
+            if mask.any():
+                df.loc[mask, 'doi'] = df.loc[mask, 'doi'].str.extract(cls.doi_pat)[0].str.lower()
+        
+        # Parse pages
+        if 'pages' in df.columns:
+            # Only process rows with valid page ranges (digits-digits)
+            mask = df['pages'].notna() & df['pages'].str.match(r'^\d+-\d+$')
+            if mask.any():
+                # Split pages into start and end
+                df[['start_page', 'end_page']] = df.loc[mask, 'pages'].str.split('-', expand=True, n=1)
+        
+        # Extract domain
+        if 'url' in df.columns:
+            df['domain'] = df['url'].apply(lambda x: urlparse(x).netloc.replace("www.", "") if pd.notna(x) else x)
+        
+        # Normalize language codes
+        if 'language' in df.columns:
+            lang_map = {
+                "en": "en", "eng": "en", "English": "en", "en_US": "en", "en-US": "en",
+                "zh": "zh", "swe": "sv"
+            }
+            df['language'] = df['language'].map(lambda x: lang_map.get(x, x) if pd.notna(x) else x)
+        
+        df['tags'] = df['tags'].map(lambda x: np.nan if x in [[],'[]'] else x)
+
+        # HTML decode text fields
+        for col in df.columns:
+            if df[col].dtype == 'object':  # Only process string columns
+                df[col] = df[col].apply(lambda x: html.unescape(x) if isinstance(x, str) else x)
+        
+        return df
+
+    @staticmethod
+    def link_to_search_results(search_df, zotero_df):
+        """
+        Link Zotero metadata back to the original search results DataFrame.
+        
+        Args:
+            search_df: DataFrame from search results (e.g., GoogleScholarFetcher)
+            zotero_df: DataFrame from ZoteroExtractor.extract_batch()
+            
+        Returns:
+            DataFrame with merged metadata
+        """
+        # Reset index on search_df to match original_index in zotero_df
+        search_df_with_index = search_df.reset_index().rename(columns={'index': 'original_index'})
+        
+        # Merge on original_index
+        merged_df = search_df_with_index.merge(
+            zotero_df,
+            on='original_index',
+            how='left',
+            suffixes=('', '_zotero')
+        )
+        
+        # Handle column conflicts for specific columns (from old code)
+        if 'domain_zotero' in merged_df.columns:
+            merged_df = merged_df.rename(columns={"domain": "domain", "title": "title", "url": "url"})
+            merged_df = merged_df.drop(columns=["domain_zotero", "title_zotero", "url_zotero"], errors='ignore')
+        
+        # Resolve remaining column conflicts
+        for col in merged_df.columns:
+            if col.endswith('_zotero'):
+                base_col = col.replace('_zotero', '')
+                if base_col in merged_df.columns:
+                    mask_use_zotero = merged_df[base_col].isna() & merged_df[col].notna()
+                    merged_df.loc[mask_use_zotero, base_col] = merged_df.loc[mask_use_zotero, col]
+        
+        # Drop the _zotero columns
+        merged_df = merged_df[[col for col in merged_df.columns if not col.endswith('_zotero')]]
+        
+        # Clean DOI fields (from the old code)
+        if 'DOI' in merged_df.columns:
+            if 'doi' in merged_df.columns:
+                # Extract DOI from doi.org URLs
+                doi_extracted = merged_df['doi'].str.extract("doi.org/(.*)")[0]
+                # Combine with DOI field, preferring the extracted value when available
+                merged_df['doi'] = doi_extracted.combine_first(merged_df.pop('DOI'))
+            else:
+                merged_df['doi'] = merged_df.pop('DOI')
+                
+            # Extract just the DOI number (10.xxxx/xxxx)
+            if 'doi' in merged_df.columns and merged_df['doi'].notna().any():
+                merged_df['doi'] = merged_df['doi'].str.extract(r'(10\..*)')[0].str.lower()
+        
+        return merged_df
+    # Regular expression for DOI extraction
+    doi_pat = re.compile(r"(10\.[^/]*(?:/[^/]*)?)")
+    
+    def __init__(self, translation_server_url: str = "http://127.0.0.1:1969"):
+        """
+        Initialize the Zotero extractor.
+        
+        Args:
+            translation_server_url: URL of the local Zotero translation server
+        """
+        self.translation_server_url = translation_server_url
+        
+    def can_extract(self, url: str, content: Any) -> bool:
+        """
+        Check if this extractor can extract metadata from the given content.
+        For Zotero extractor, we can extract from any web URL.
+        
+        Args:
+            url: The URL of the content
+            content: The content to extract from (not used by this extractor)
+            
+        Returns:
+            bool: True if the extractor can handle this content
+        """
+        # Zotero translation server can attempt to extract metadata from any web URL
+        return bool(url) and url.startswith(('http://', 'https://'))
+    
+    async def extract(self, url: str, content: Any, context: Dict[str, Any] = None) -> Dict[str, Any]:
+        """
+        Extract metadata using the Zotero translation server.
+        
+        Args:
+            url: The URL to extract metadata from
+            content: The content to extract from (not used by this extractor)
+            context: Additional context information (optional)
+            
+        Returns:
+            Dict[str, Any]: Extracted metadata
+        """
+        # Try to contact the Zotero translation server
+        try:
+            response = await self._async_request(
+                f"{self.translation_server_url}/web",
+                method="POST",
+                headers={'Content-Type': 'text/plain'},
+                data=url.encode('utf-8')
+            )
+            
+            if response.status_code == 200:
+                data = response.json()
+                if data:
+                    zotero_data = data[0]  # First result
+                    
+                    # Clean and transform the data
+                    cleaned_data = self._clean_zotero_data(zotero_data)
+                    
+                    # Add additional context from the original URL if available
+                    if context:
+                        cleaned_data.update({
+                            k: v for k, v in context.items() 
+                            if k not in cleaned_data or is_empty_or_nan(cleaned_data[k])
+                        })
+                    
+                    return cleaned_data
+                    
+            # Silently return empty result on failure
+            return {}
+            
+        except Exception:
+            # Silently return empty result on failure
+            return {}
+    
+    async def _async_request(self, url, method="GET", **kwargs):
+        """Make an async HTTP request."""
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            None, 
+            lambda: requests.request(method, url, **kwargs)
+        )
+    
+    def _clean_zotero_data(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Clean and transform Zotero metadata.
+        
+        Args:
+            data: Raw Zotero metadata
+            
+        Returns:
+            Dict[str, Any]: Cleaned metadata
+        """
+        # Copy to avoid modifying the original
+        cleaned = dict(data)
+        
+        # Parse dates
+        if 'date' in cleaned:
+            cleaned['date'] = self.__class__._parse_date(cleaned['date'])
+        
+        # Clean DOI
+        if has_value(cleaned.get('DOI')):
+            # Extract the DOI number without the URL prefix
+            if cleaned['DOI'].startswith(('https://', 'http://')):
+                cleaned['doi'] = self.doi_pat.search(cleaned['DOI']).group(1).lower() if self.doi_pat.search(cleaned['DOI']) else cleaned['DOI']
+            else:
+                cleaned['doi'] = cleaned['DOI']
+            cleaned.pop('DOI', None)
+        
+        # Parse pages
+        if has_value(cleaned.get("pages")):
+            if isinstance(cleaned['pages'], str) and re.match(r'^\d+-\d+$', cleaned['pages']):
+                start, end = cleaned['pages'].split('-', 1)
+                cleaned['start_page'] = start
+                cleaned['end_page'] = end
+        
+        # Extract domain
+        if 'url' in cleaned:
+            cleaned['domain'] = urlparse(cleaned['url']).netloc.replace("www.", "")
+        
+        # Normalize language codes
+        if 'language' in cleaned:
+            lang_map = {
+                "en": "en", "eng": "en", "English": "en", "en_US": "en", "en-US": "en",
+                "zh": "zh", "swe": "sv"
+            }
+            if cleaned['language'] in lang_map:
+                cleaned['language'] = lang_map[cleaned['language']]
+        
+        
+        # HTML decode any text fields
+        for key, value in cleaned.items():
+            if isinstance(value, str):
+                cleaned[key] = html.unescape(value)
+        
+        return cleaned
+    
+    @classmethod
+    def _parse_date(cls, date_str):
+        """
+        Parse date string to a standard format.
+        
+        Args:
+            date_str: Date string to parse
+            
+        Returns:
+            Parsed date (pd.Timestamp) or original string if parsing fails
+        """
+        # Handle special cases with zeros for month and/or day
+        if isinstance(date_str, str):
+            # Match patterns like YYYY/00/00 or YYYY/MM/00
+            year_month_day_zeros = re.match(r'(\d{4})/(\d{2})/(\d{2})', date_str)
+            if year_month_day_zeros:
+                year, month, day = year_month_day_zeros.groups()
+                
+                # If both month and day are 00, make it January 1 of that year
+                if month == '00' and day == '00':
+                    return pd.to_datetime(f"{year}-01-01")
+                
+                # If only day is 00, make it the first of the given month and year
+                elif day == '00' and month != '00':
+                    return pd.to_datetime(f"{year}-{month}-01")
+        
+        formats = [
+            '%Y-%m-%d', # "2023-01-05"
+            '%Y/%-m/%-d', # "2023/1/5"
+            '%Y/%m/%d', # 2023/01/05
+            '%m/%Y', # "01/2023"
+            '%Y', # "2023"
+            '%-m/%Y', # "1/2023"
+            '%b %d, %Y', # "Jan 05, 2023"
+            '%B %d, %Y', # "January 05, 2023"
+            '%Y/%-m', # '2023/5'
+            '%Y/%m', # '2023/05'
+            '%Y-%m', # 2023-05
+            '%B %Y', # 'January 2023'
+            "%Y %b %d", # '2023 Jan 05',
+            "%Y-%m-%dT%H:%M:%SZ", # '2023-01-05T00:00:00Z'
+            "%Y %b", # '2023 Jan'
+        ]
+        
+        for fmt in formats:
+            try:
+                return pd.to_datetime(date_str, format=fmt)
+            except (ValueError, TypeError):
+                continue
+            
+        result = pd.to_datetime(date_str, errors='coerce')
+        if pd.notna(result):
+            logger.info(f"Date '{date_str}' coerced to {result.isoformat()}")
+        else:
+            logger.warning(f"Failed to parse date '{date_str}'")
+        return result
