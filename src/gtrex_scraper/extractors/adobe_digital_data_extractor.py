@@ -19,14 +19,14 @@ class AdobeDigitalDataExtractor(BaseExtractor):
     Particularly useful for sites that use Adobe Analytics and embed structured metadata.
     """
     
-    def can_extract(self, url: str, content: Any) -> bool:
+    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the content contains a script tag with ID "adobeDigitalData".
         
         Args:
-            url: The URL from which the content was fetched
-            content: The content to analyze, typically HTML as a string
+            content: The content to analyze, typically a BeautifulSoup object
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
@@ -35,12 +35,8 @@ class AdobeDigitalDataExtractor(BaseExtractor):
             return False
             
         try:
-            # If content is already a BeautifulSoup object, use it directly
-            if isinstance(content, BeautifulSoup):
-                soup = content
-            else:
-                # Otherwise, parse the content as HTML
-                soup = BeautifulSoup(content, 'html.parser')
+            # Use the BeautifulSoup object directly
+            soup = content
                 
             # Check if there's an Adobe Digital Data script tag in the content
             script = soup.select_one("#adobeDigitalData")
@@ -48,24 +44,20 @@ class AdobeDigitalDataExtractor(BaseExtractor):
         except Exception:
             return False
 
-    def extract(self, url: str, content: Any) -> Optional[Dict[str, Any]]:
+    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
         Extract metadata from Adobe Digital Data script tags.
         
         Args:
-            url: The URL from which the content was fetched
-            content: The HTML content to extract metadata from
+            content: The BeautifulSoup object to extract metadata from
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'
             
         Returns:
             Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
         """
         try:
-            # If content is already a BeautifulSoup object, use it directly
-            if isinstance(content, BeautifulSoup):
-                soup = content
-            else:
-                # Otherwise, parse the content as HTML
-                soup = BeautifulSoup(content, 'html.parser')
+            # Use the BeautifulSoup object directly
+            soup = content
                 
             # Find the Adobe Digital Data script tag
             script = soup.select_one("#adobeDigitalData")
@@ -90,6 +82,7 @@ class AdobeDigitalDataExtractor(BaseExtractor):
             
         except Exception as e:
             # If extraction fails, return None
+            url = metadata.get("url", "unknown")
             print(f"Error extracting Adobe Digital Data metadata from {url}: {e}")
             return None
     
@@ -192,8 +185,6 @@ class AdobeDigitalDataExtractor(BaseExtractor):
         """
         creators = []
         
-        # Example of how to extract creators if they exist in a format like:
-        # data.content.item.authors = [{name: "John Smith"}, {name: "Jane Doe"}]
         authors = data.get('content', {}).get('item', {}).get('authors', [])
         
         if isinstance(authors, list):

@@ -30,28 +30,19 @@ class EnricherFactory:
         
         # Auto-register known enrichers on initialization
         self._register_known_enrichers()
-        
+
     def _register_known_enrichers(self):
         """
         Register the standard enrichers that are always available.
-        Each enricher is registered only if its import was successful.
         """
-        # Register JSTOR enricher
-        if 'JstorEnricher' in globals():
-            self.register_enricher(JstorEnricher())
-            
-        # Register SSRN enricher
-        if 'SsrnEnricher' in globals():
-            self.register_enricher(SsrnEnricher())
+        # Register JSTOR and SSRN first (highest priority among enrichers)
+        self.register_enricher(JstorEnricher())
+        self.register_enricher(SsrnEnricher())
+        
+        # Register other enrichers
+        self.register_enricher(OpenAlexEnricher())
+        self.register_enricher(CrossRefEnricher())  # Lowest priority        
 
-        # Register CrossRef enricher
-        if 'CrossRefEnricher' in globals():
-            self.register_enricher(CrossRefEnricher())
-            
-        # Register OpenAlex enricher
-        if 'OpenAlexEnricher' in globals():
-            self.register_enricher(OpenAlexEnricher())
-            
         
     def register_enricher(self, enricher: BaseEnricher) -> None:
         """

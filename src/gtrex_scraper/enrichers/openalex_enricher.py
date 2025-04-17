@@ -69,13 +69,12 @@ class OpenAlexEnricher(BaseEnricher):
             # Transform OpenAlex data to standard format
             openalex_metadata = self._transform_openalex_to_metadata(openalex_data[0])
             
-            # Merge with original metadata
-            enriched_metadata = self._merge_metadata(metadata, openalex_metadata)
+            # Track statistics - compare with original metadata directly
+            self._update_stats(metadata, openalex_metadata)
             
-            # Track statistics
-            self._update_stats(metadata, enriched_metadata)
-            
-            return enriched_metadata
+            # Return just the OpenAlex metadata without internal merging
+            # Let the EnrichmentPipeline handle priority-based merging
+            return openalex_metadata
         except Exception as e:
             print(f"Error enriching metadata with OpenAlex: {e}")
             return None

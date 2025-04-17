@@ -82,13 +82,12 @@ class CrossRefEnricher(BaseEnricher):
             # Transform CrossRef data to standard format
             crossref_metadata = self._transform_crossref_to_metadata(crossref_data[0])
 
-            # Merge with original metadata
-            enriched_metadata = self._merge_metadata(metadata, crossref_metadata)
+            # Track statistics - compare with original metadata directly
+            self._update_stats(metadata, crossref_metadata)
 
-            # Track statistics
-            self._update_stats(metadata, enriched_metadata)
-
-            return enriched_metadata
+            # Return just the CrossRef metadata without internal merging
+            # Let the EnrichmentPipeline handle priority-based merging
+            return crossref_metadata
         except Exception as e:
             print(f"Error enriching metadata with CrossRef: {e}")
             return None

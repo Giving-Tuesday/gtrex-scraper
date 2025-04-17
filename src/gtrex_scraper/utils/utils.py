@@ -401,3 +401,23 @@ def clean_url(url: str) -> str:
     
     # Apply the cleaner to the URL
     return cleaner(url)
+
+
+def difference_dataframe(dict1, dict2):
+#     differing_keys = [k for k in dict1.keys() & dict2.keys() if dict1[k] != dict2[k]]
+    all_keys = set(dict1.keys()).union(dict2.keys())
+    differing_keys = [k for k in all_keys if dict1.get(k) != dict2.get(k)]
+    df = pd.DataFrame(
+        {
+            "df1": [dict1.get(k) for k in differing_keys],
+            "df2": [dict2.get(k) for k in differing_keys]
+        },
+        index=differing_keys
+    )
+    df.index.name = "key"
+    df = df.dropna(how='all', subset=['df1', 'df2'])
+    only_in_dict1 = set(dict1.keys()) - set(dict2.keys())
+    only_in_dict2 = set(dict2.keys()) - set(dict1.keys())
+    print("Keys only in dict1:", only_in_dict1)
+    print("Keys only in dict2:", only_in_dict2)
+    return df

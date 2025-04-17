@@ -16,7 +16,7 @@ import pandas as pd
 from bs4 import BeautifulSoup
 
 from ..core.metadata_service import MetadataService
-from ..core.metadata_pipeline import MetadataPipeline
+from ..core.extraction_pipeline import ExtractionPipeline
 from ..core.enrichment_pipeline import EnrichmentPipeline
 from ..fetchers.fetcher_factory import FetcherFactory
 from ..enrichers.enricher_factory import EnricherFactory
@@ -61,13 +61,13 @@ class LegacyGoogleScholarScraper:
         extractors = self.extractor_factory.create_extractors()
         enrichers = self.enricher_factory.get_all_enrichers()
         
-        self.metadata_pipeline = MetadataPipeline(extractors)
+        self.extraction_pipeline = ExtractionPipeline(extractors)
         self.enrichment_pipeline = EnrichmentPipeline(enrichers)
         
         # Create the metadata service
         self.metadata_service = MetadataService(
             self.fetcher_factory,
-            self.metadata_pipeline,
+            self.extraction_pipeline,
             self.enrichment_pipeline
         )
         
@@ -352,7 +352,7 @@ class LegacyMetadataExtractor:
         
         # Create the metadata pipeline
         extractors = self.extractor_factory.create_extractors()
-        self.metadata_pipeline = MetadataPipeline(extractors)
+        self.extraction_pipeline = ExtractionPipeline(extractors)
         
         # Store the scraper reference
         self.scraper = scraper
@@ -375,7 +375,7 @@ class LegacyMetadataExtractor:
         content = await fetcher.fetch(article_info["url"])
         
         # Extract metadata using the pipeline
-        metadata = await self.metadata_pipeline.process(content, article_info)
+        metadata = await self.extraction_pipeline.process(content, article_info)
         
         return metadata
     

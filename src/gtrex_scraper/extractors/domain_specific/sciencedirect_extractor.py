@@ -9,7 +9,7 @@ and extracts metadata from their JSON state object.
 import json
 import re
 from typing import Dict, Any, List, Optional
-from bs4 import BeautifulSoup
+from bs4 import Comment
 
 from ..base_extractor import BaseExtractor
 from ...utils.utils import find_largest_json_dict
@@ -20,72 +20,76 @@ class ScienceDirectExtractor(BaseExtractor):
     ScienceDirect uses a __PRELOADED_STATE__ variable in a script tag
     that contains detailed metadata about the article.
     """
+    def _find_preloaded_state(self, soup):
+        """Find the __PRELOADED_STATE__ data in either script or comment."""
+        # Try script first
+        script = soup.find("script", string=re.compile(r'window.__PRELOADED_STATE__ = \{"'))
+        if script and script.string:
+            return find_largest_json_dict(script.string)
+        
+        # Try comment if script not found
+        comment = soup.find(string=lambda text: isinstance(text, Comment) and "window.__PRELOADED_STATE__" in text)
+        if comment:
+            return find_largest_json_dict(comment)
+        
+        return None
     
-    def can_extract(self, url: str, content: Any) -> bool:
+    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
-        It can extract if the URL is from ScienceDirect and the content contains
+        It can extract if the domain is from ScienceDirect and the content contains
         the __PRELOADED_STATE__ script.
         
         Args:
-            url: The URL from which the content was fetched
-            content: The content to analyze, typically HTML as a string
+            content: The content to analyze, typically a BeautifulSoup object
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content or not url:
+        if not content or not metadata:
             return False
             
-        # Check if URL is from ScienceDirect
-        if "sciencedirect.com" not in url.lower():
+        # Check if domain is from ScienceDirect
+        url = metadata.get("url", "")
+        domain = metadata.get("domain", "")
+        
+        if "sciencedirect.com" not in domain.lower() and "sciencedirect.com" not in url.lower():
             return False
             
         try:
-            # If content is already a BeautifulSoup object, use it directly
-            if isinstance(content, BeautifulSoup):
-                soup = content
-            else:
-                # Otherwise, parse the content as HTML
-                soup = BeautifulSoup(content, 'html.parser')
-                
-            # Check if the content contains the __PRELOADED_STATE__ script
-            script = soup.find("script", string=re.compile(r'window.__PRELOADED_STATE__ = \{"'))
-            return bool(script and script.string)
+            soup = content
+            json_data = self._find_preloaded_state(soup)
+            return bool(json_data)
         except Exception:
             return False
 
-    def extract(self, url: str, content: Any) -> Optional[Dict[str, Any]]:
+    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
         Extract metadata from ScienceDirect article pages.
         
         Args:
-            url: The URL from which the content was fetched
-            content: The HTML content to extract metadata from
+            content: The BeautifulSoup object to extract metadata from
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'
             
         Returns:
             Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
         """
         try:
-            # If content is already a BeautifulSoup object, use it directly
-            if isinstance(content, BeautifulSoup):
-                soup = content
-            else:
-                # Otherwise, parse the content as HTML
-                soup = BeautifulSoup(content, 'html.parser')
-                
-            # Find the __PRELOADED_STATE__ script
-            script = soup.find("script", string=re.compile(r'window.__PRELOADED_STATE__ = \{"'))
-            if not script or not script.string:
-                return None
-                
-            # Extract the JSON data from the script
-            data = json.loads(find_largest_json_dict(script.string))
+            # Use the BeautifulSoup object directly
+            soup = content
             
-            # Transform the data to metadata
+            # Find the data in either script or comment
+            json_data = self._find_preloaded_state(soup)
+            if not json_data:
+                return None
+            
+            # Parse and transform the data
+            data = json.loads(json_data)
             return self._transform_sciencedirect_data(data)
         except Exception as e:
             # If extraction fails, return None
+            url = metadata.get("url", "unknown")
             print(f"Error extracting metadata from ScienceDirect {url}: {e}")
             return None
     

@@ -80,13 +80,12 @@ class SsrnEnricher(BaseEnricher):
             # Transform SSRN data to standard format
             ssrn_metadata = self._transform_ssrn_to_metadata(ssrn_data)
             
-            # Merge with original metadata
-            enriched_metadata = self._merge_metadata(metadata, ssrn_metadata)
+            # Track statistics - compare with original metadata directly
+            self._update_stats(metadata, ssrn_metadata)
             
-            # Track statistics
-            self._update_stats(metadata, enriched_metadata)
-            
-            return enriched_metadata
+            # Return just the SSRN metadata without internal merging
+            # Let the EnrichmentPipeline handle priority-based merging
+            return ssrn_metadata
         except Exception as e:
             print(f"Error enriching metadata with SSRN: {e}")
             return None

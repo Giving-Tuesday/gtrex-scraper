@@ -45,13 +45,13 @@ class JstorEnricher(BaseEnricher):
         Returns:
             bool: True if this enricher can enrich the metadata, False otherwise
         """
-        # Check if the metadata has a URL from JSTOR
         if metadata and "domain" in metadata and metadata["domain"] == "jstor.org":
             return True
             
         # Also check the URL directly if domain isn't specified
         if metadata and "link" in metadata and isinstance(metadata["link"], str):
-            return "jstor.org" in metadata["link"]
+            has_jstor = "jstor.org" in metadata["link"]
+            return has_jstor
             
         return False
     
@@ -66,7 +66,6 @@ class JstorEnricher(BaseEnricher):
             Optional[Dict[str, Any]]: A dictionary containing enriched metadata fields or None
         """
         try:
-            # Extract the JSTOR ID from the URL
             jstor_id = self._extract_jstor_id(metadata)
             if not jstor_id:
                 return None
@@ -79,13 +78,7 @@ class JstorEnricher(BaseEnricher):
             # Transform JSTOR data to standard format
             jstor_metadata = self._transform_jstor_to_metadata(jstor_data)
             
-            # Merge with original metadata
-            enriched_metadata = self._merge_metadata(metadata, jstor_metadata)
-            
-            # Track statistics
-            self._update_stats(metadata, enriched_metadata)
-            
-            return enriched_metadata
+            return jstor_metadata
         except Exception as e:
             print(f"Error enriching metadata with JSTOR: {e}")
             return None
@@ -124,7 +117,6 @@ class JstorEnricher(BaseEnricher):
         """
         url = f"https://www.jstor.org/access-delivery-service/get-turnaway-data/{jstor_id}"
         
-        # Use ThreadPoolExecutor for synchronous curl request
         with ThreadPoolExecutor(max_workers=1) as executor:
             response = await asyncio.get_event_loop().run_in_executor(
                 executor, 
@@ -134,7 +126,6 @@ class JstorEnricher(BaseEnricher):
         if response and response.status_code == 200:
             try:
                 data = response.json()
-                # Combine content and appendix data
                 return {
                     **data.get('contentData', {}),
                     **data.get('appendixData', {}),
@@ -236,8 +227,13 @@ class JstorEnricher(BaseEnricher):
         metadata['ISSN'] = jstor_data.get('contentIssn')
         
         # Extract page range
-        metadata['pages'] = jstor_data.get('contentPageRange')
-        
+        if jstor_data.get('contentPageRange'):
+            metadata['pages'] = jstor_data['contentPageRange']
+            match = re.search(r"(\d+)-(\d+)",jstor_data['contentPageRange'])
+            if match:
+                metadata['start_page'] = match.group(1)
+                metadata['end_page'] = match.group(2)
+
         # Extract page count
         metadata['numPages'] = jstor_data.get('contentPageCount')
         

@@ -12,12 +12,28 @@ from .jsonld_extractor import JsonLdExtractor
 from .zotero_extractor import ZoteroExtractor
 from .adobe_digital_data_extractor import AdobeDigitalDataExtractor
 
-# Import domain-specific extractors
-try:
-    from .domain_specific.sciencedirect_extractor import ScienceDirectExtractor
-except ImportError:
-    # Handle the case where the domain-specific extractor isn't available
-    ScienceDirectExtractor = None
+from .domain_specific import (
+    ScienceDirectExtractor, 
+    TandfonlineExtractor,
+    SpringerExtractor,
+    WileyExtractor,
+    FrontiersExtractor,
+    PlosExtractor,
+    SageExtractor,
+    ResearchGateExtractor,
+    OUPExtractor,
+    MDPIExtractor,
+    EmeraldExtractor,
+    TaylorFrancisExtractor,
+    GuilfordJournalsExtractor,
+    UChicagoJournalsExtractor,
+    HealthAffairsExtractor,
+    DeGruyterExtractor,
+    AOMJournalsExtractor,
+    BristolUniversityPressExtractor,
+    ProQuestExtractor,
+    InformitExtractor
+)
 
 class ExtractorFactory:
     def __init__(self):
@@ -33,17 +49,37 @@ class ExtractorFactory:
     def _register_known_extractors(self):
         """
         Register the standard extractors that are always available.
+        Order doesn't affect priority anymore, but keeping it organized by priority is good practice.
         """
-        # Register general extractors
-        self.register_extractor(MetatagExtractor(collect_all=True))
+        # Register domain-specific extractors first (highest priority)
+        self.register_domain_extractor("sciencedirect.com", ScienceDirectExtractor())
+        self.register_domain_extractor("tandfonline.com", TandfonlineExtractor())
+        self.register_domain_extractor("link.springer.com", SpringerExtractor())
+        self.register_domain_extractor("onlinelibrary.wiley.com", WileyExtractor())
+        self.register_domain_extractor("frontiersin.org", FrontiersExtractor())
+        self.register_domain_extractor("journal.frontiersin.org", FrontiersExtractor())
+        self.register_domain_extractor("dx.plos.org", PlosExtractor())
+        self.register_domain_extractor("journals.sagepub.com", SageExtractor())
+        self.register_domain_extractor("researchgate.net", ResearchGateExtractor())
+        self.register_domain_extractor("academic.oup.com", OUPExtractor())
+        self.register_domain_extractor("mdpi.com", MDPIExtractor())
+        self.register_domain_extractor("emerald.com", EmeraldExtractor())
+        self.register_domain_extractor("taylorfrancis.com", TaylorFrancisExtractor())
+        self.register_domain_extractor("guilfordjournals.com", GuilfordJournalsExtractor())
+        self.register_domain_extractor("journals.uchicago.edu", UChicagoJournalsExtractor())
+        self.register_domain_extractor("healthaffairs.org", HealthAffairsExtractor())
+        self.register_domain_extractor("degruyter.com", DeGruyterExtractor())
+        self.register_domain_extractor("journals.aom.org", AOMJournalsExtractor())
+        self.register_domain_extractor("bristoluniversitypressdigital.com", BristolUniversityPressExtractor())
+        self.register_domain_extractor("search.proquest.com", ProQuestExtractor())
+        self.register_domain_extractor("search.informit.org", InformitExtractor())
+        
+
+        # Register general extractors in priority order
+        self.register_extractor(ZoteroExtractor())  # Highest priority general extractor
+        self.register_extractor(MetatagExtractor(collect_all=True))  # Second highest
         self.register_extractor(JsonLdExtractor())
-        self.register_extractor(ZoteroExtractor())  # Register Zotero extractor
-        self.register_extractor(AdobeDigitalDataExtractor())  # Register Adobe Digital Data extractor
-        
-        # Register domain-specific extractors
-        if ScienceDirectExtractor:
-            self.register_domain_extractor("sciencedirect.com", ScienceDirectExtractor())
-        
+        self.register_extractor(AdobeDigitalDataExtractor())
     def register_extractor(self, extractor: BaseExtractor) -> None:
         """
         Register a new extractor to be used by the factory.
@@ -75,30 +111,33 @@ class ExtractorFactory:
         all_extractors = list(self.domain_extractors.values()) + self.extractors
         return all_extractors
     
-    def get_extractors_for_content(self, url: str, content: Any) -> List[BaseExtractor]:
+    def get_extractors_for_content(self, content: Any, metadata: Dict[str, Any]) -> List[BaseExtractor]:
         """
         Get a list of appropriate extractors for the given content,
         prioritizing domain-specific extractors over general ones.
         
         Args:
-            url: The URL from which the content was fetched
-            content: The content to extract metadata from
+            content: The content to extract metadata from, typically a BeautifulSoup object
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'
             
         Returns:
             List[BaseExtractor]: List of extractors that can handle this content
         """
         extractors = []
         
+        # Get URL from metadata
+        url = metadata.get("url", "")
+        
         # Check if we have a domain-specific extractor for this URL
         domain = self._extract_domain(url)
         if domain in self.domain_extractors:
             domain_extractor = self.domain_extractors[domain]
-            if domain_extractor.can_extract(url, content):
+            if domain_extractor.can_extract(content, metadata):
                 extractors.append(domain_extractor)
         
         # Add any general extractors that can handle this content
         for extractor in self.extractors:
-            if extractor.can_extract(url, content):
+            if extractor.can_extract(content, metadata):
                 extractors.append(extractor)
                 
         return extractors

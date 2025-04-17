@@ -228,33 +228,37 @@ class ZoteroExtractor(BaseExtractor):
         """
         self.translation_server_url = translation_server_url
         
-    def can_extract(self, url: str, content: Any) -> bool:
+    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
         Check if this extractor can extract metadata from the given content.
         For Zotero extractor, we can extract from any web URL.
         
         Args:
-            url: The URL of the content
-            content: The content to extract from (not used by this extractor)
+            content: The content to analyze, typically a BeautifulSoup object
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'
             
         Returns:
             bool: True if the extractor can handle this content
         """
+        # Get URL from metadata
+        url = metadata.get("url", "")
+        
         # Zotero translation server can attempt to extract metadata from any web URL
         return bool(url) and url.startswith(('http://', 'https://'))
     
-    async def extract(self, url: str, content: Any, context: Dict[str, Any] = None) -> Dict[str, Any]:
+    async def extract(self, content: Any, metadata: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extract metadata using the Zotero translation server.
         
         Args:
-            url: The URL to extract metadata from
-            content: The content to extract from (not used by this extractor)
-            context: Additional context information (optional)
+            content: The content to analyze, typically a BeautifulSoup object (not used by this extractor)
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'
             
         Returns:
             Dict[str, Any]: Extracted metadata
         """
+        # Get URL from metadata
+        url = metadata.get("url", "")
         # Try to contact the Zotero translation server
         try:
             response = await self._async_request(
@@ -272,12 +276,11 @@ class ZoteroExtractor(BaseExtractor):
                     # Clean and transform the data
                     cleaned_data = self._clean_zotero_data(zotero_data)
                     
-                    # Add additional context from the original URL if available
-                    if context:
-                        cleaned_data.update({
-                            k: v for k, v in context.items() 
-                            if k not in cleaned_data or is_empty_or_nan(cleaned_data[k])
-                        })
+                    # Add additional information from metadata
+                    cleaned_data.update({
+                        k: v for k, v in metadata.items() 
+                        if k not in cleaned_data or is_empty_or_nan(cleaned_data[k])
+                    })
                     
                     return cleaned_data
                     

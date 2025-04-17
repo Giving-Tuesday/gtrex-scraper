@@ -341,7 +341,7 @@ class GoogleScholarFetcher:
         df['cited_by'] = df['cited_by'].str.replace("Cited by ",'').astype(float)
         df["domain"] = df["link"].apply(extract_domain)
         df['doi'] = df['doi'].apply(lambda x: f"https://doi.org/{x}" if pd.notna(x) else None)
-        df['url'] = df['doi'].fillna(df['link'])
+        df['url'] = df['link'].fillna(df['doi'])
         
         # Extract PDF and cached URLs from other_links
         df['pdf_url'] = df['other_links'].apply(self._extract_pdf_link)

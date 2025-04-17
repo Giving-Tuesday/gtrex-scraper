@@ -16,15 +16,15 @@ class BaseExtractor(ABC):
     """
     
     @abstractmethod
-    def can_extract(self, url: str, content: Any) -> bool:
+    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
         Determines if this extractor can extract metadata from the given content.
         For example, a JSON-LD extractor might check if the content contains
         JSON-LD script tags.
         
         Args:
-            url: The URL from which the content was fetched (useful for domain-specific logic).
             content: The content to analyze, typically HTML as a string or BeautifulSoup object.
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'.
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise.
@@ -32,14 +32,14 @@ class BaseExtractor(ABC):
         pass
 
     @abstractmethod
-    def extract(self, url: str, content: Any) -> Optional[Dict[str, Any]]:
+    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
         Performs the actual metadata extraction from the content. Returns a dictionary
         containing the extracted metadata or None if extraction fails.
         
         Args:
-            url: The URL from which the content was fetched.
             content: The content to extract metadata from.
+            metadata: The metadata dictionary containing information such as 'url' and 'domain'.
             
         Returns:
             Optional[Dict[str, Any]]: A dictionary containing metadata fields or None.
