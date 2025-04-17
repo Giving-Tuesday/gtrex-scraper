@@ -1,15 +1,12 @@
 """
-utils.py
-
 Common utility functions and constants used throughout the scraper.
 """
 
 import asyncio
 import re
-from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional, Union
-from urllib.parse import quote, urlparse
+from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 import aiohttp
 import numpy as np
@@ -61,12 +58,6 @@ def extract_domain(url: str) -> str:
 def extract_doi(text: str) -> Optional[str]:
     """
     Extract a DOI from a string using a regular expression.
-    
-    Args:
-        text: The text to extract a DOI from
-        
-    Returns:
-        Optional[str]: The extracted DOI or None
     """
     if not isinstance(text, str):
         return None
@@ -100,12 +91,6 @@ def extract_doi(text: str) -> Optional[str]:
 def arxiv_url_to_doi(arxiv_url: str) -> Optional[str]:
     """
     Convert an arXiv URL to a DOI URL.
-    
-    Args:
-        arxiv_url: The arXiv URL to convert
-        
-    Returns:
-        Optional[str]: The DOI URL or None
     """
     if not arxiv_url:
         return None
@@ -120,12 +105,6 @@ def arxiv_url_to_doi(arxiv_url: str) -> Optional[str]:
 def nature_url_to_doi(nature_url: str) -> Optional[str]:
     """
     Convert a Nature URL to a DOI URL.
-    
-    Args:
-        nature_url: The Nature URL to convert
-        
-    Returns:
-        Optional[str]: The DOI URL or None
     """
     if not nature_url:
         return None
@@ -140,12 +119,6 @@ def nature_url_to_doi(nature_url: str) -> Optional[str]:
 def ssrn_url_to_doi(ssrn_url: str) -> Optional[str]:
     """
     Convert an SSRN URL to a DOI URL.
-    
-    Args:
-        ssrn_url: The SSRN URL to convert
-        
-    Returns:
-        Optional[str]: The DOI URL or None
     """
     if not ssrn_url:
         return None
@@ -244,13 +217,7 @@ def compare_cols(df: pd.DataFrame, col_x: str, col_y: str) -> pd.DataFrame:
 
 def clean_googlescholar_url(url: str) -> str:
     """
-    Clean a Google Scholar URL by removing problematic query parameters.
-    
-    Args:
-        url: The URL to clean
-        
-    Returns:
-        str: The cleaned URL
+    Clean a Google Scholar URL by removing problematic query parameters that can trigger a CAPTCHA.
     """
     if not isinstance(url, str):
         return url
@@ -261,16 +228,9 @@ def clean_googlescholar_url(url: str) -> str:
         return url.split('scholar.google.com')[0] + 'scholar.google.com'
 
 
-
 def clean_researchgate_url(url: str) -> str:
     """
     Clean a ResearchGate URL by extracting and standardizing the publication ID.
-    
-    Args:
-        url: ResearchGate URL to clean
-        
-    Returns:
-        str: Cleaned URL or the original URL if cleaning fails
     """
     if not isinstance(url, str):
         return url
@@ -278,8 +238,6 @@ def clean_researchgate_url(url: str) -> str:
     if match:
         return f"https://www.researchgate.net/publication/{match.group(1)}"
     return url
-
-
 
 
 def find_largest_json_dict(s: str) -> str:
@@ -351,31 +309,12 @@ def is_empty_or_nan(value):
 
 
 def has_value(value):
-    """
-    Opposite of is_empty_or_nan - check if a value is not empty and not NaN.
-    
-    Args:
-        value: Any value to check
-        
-    Returns:
-        bool: True if the value has meaningful content, False otherwise
-    """
     return not is_empty_or_nan(value)
-
-
-
-
 
 
 def clean_url(url: str) -> str:
     """
     Clean a URL based on its domain, applying the appropriate cleaning function.
-    
-    Args:
-        url: The URL to clean
-        
-    Returns:
-        str: The cleaned URL
     """
     if not isinstance(url, str) or not url:
         return url
@@ -391,20 +330,14 @@ def clean_url(url: str) -> str:
         "ssrn.com": lambda u: ssrn_url_to_doi(u) or u,
     }
     
-    # Create a defaultdict for the domain-to-cleaner mapping
-    # The default is a function that returns the URL unchanged
-    cleaners = defaultdict(lambda: lambda u: u)
-    
     # Find the matching domain pattern and get its cleaner
     cleaner = next((func for pattern, func in domain_patterns.items() 
                    if pattern in domain), lambda u: u)
     
-    # Apply the cleaner to the URL
     return cleaner(url)
 
 
 def difference_dataframe(dict1, dict2):
-#     differing_keys = [k for k in dict1.keys() & dict2.keys() if dict1[k] != dict2[k]]
     all_keys = set(dict1.keys()).union(dict2.keys())
     differing_keys = [k for k in all_keys if dict1.get(k) != dict2.get(k)]
     df = pd.DataFrame(

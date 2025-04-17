@@ -6,11 +6,10 @@ This extractor understands the specific structure of T&F pages
 and extracts metadata like abstracts and keywords.
 """
 
-import re
-from typing import Dict, Any, List, Optional, Union
-from bs4 import BeautifulSoup
+from typing import Any, Dict, Optional
 
 from ..base_extractor import BaseExtractor
+
 
 class TandfonlineExtractor(BaseExtractor):
     """

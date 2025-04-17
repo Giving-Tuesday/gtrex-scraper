@@ -1,20 +1,17 @@
 """
-playwright_fetcher.py
-
 Fetches HTML content by launching a headless or non-headless browser with Playwright.
 Useful for sites that require JavaScript rendering or have CAPTCHAs.
 """
 
 import asyncio
-import logging
 from urllib.parse import urlparse
 
 import pyautogui
 import pygetwindow as gw
 from patchright.async_api import async_playwright
 
-from .base_fetcher import BaseFetcher
 from ..utils.logging_setup import setup_logger
+from .base_fetcher import BaseFetcher
 
 logger = setup_logger(name=__name__)
 

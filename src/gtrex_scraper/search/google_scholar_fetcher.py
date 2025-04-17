@@ -10,23 +10,26 @@ import logging
 import os
 import re
 from concurrent.futures import as_completed
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Union
 from urllib.parse import unquote
 
 import numpy as np
+import openai
 import pandas as pd
 import requests
-import openai
 from bs4 import BeautifulSoup, SoupStrainer
-from curl_cffi import requests as curl_requests
 from dotenv import load_dotenv
 from requests_futures.sessions import FuturesSession
 from requests_ip_rotator import EXTRA_REGIONS, ApiGateway
 from titlecase import titlecase
 from tqdm import tqdm
 
-from ..utils.logging_setup import SearchTermFilter, configure_third_party_loggers, setup_logger
-from ..utils.utils import PROJECT_DIR, extract_domain, extract_doi
+from ..utils.logging_setup import (
+    SearchTermFilter,
+    configure_third_party_loggers,
+    setup_logger,
+)
+from ..utils.utils import PROJECT_DIR, extract_doi, extract_domain
 
 # Configure logging
 configure_third_party_loggers()

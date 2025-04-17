@@ -8,6 +8,7 @@ import aiohttp
 
 from .base_fetcher import BaseFetcher
 
+
 class HttpFetcher(BaseFetcher):
     def can_fetch(self, article_info) -> bool:
         """

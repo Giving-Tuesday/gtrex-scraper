@@ -8,8 +8,9 @@ This is an experimental feature for advanced metadata extraction from search res
 import asyncio
 import json
 from typing import Dict, List, Optional
-import openai
+
 from bs4 import BeautifulSoup
+
 
 class OpenAIParser:
     """

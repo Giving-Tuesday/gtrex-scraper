@@ -1,22 +1,17 @@
 """
-jsonld_extractor.py
-
 Extracts metadata from JSON-LD script tags in HTML.
-JSON-LD (JavaScript Object Notation for Linked Data) is a method of encoding
-linked data using JSON, and is often found in <script type="application/ld+json"> tags.
 """
 
 import json
-import re
-from typing import Dict, Any, List, Optional
-from bs4 import BeautifulSoup
+from typing import Any, Dict, List, Optional
 
 from .base_extractor import BaseExtractor
 
+
 class JsonLdExtractor(BaseExtractor):
     """
-    Extracts metadata from JSON-LD script tags in HTML content.
-    Particularly useful for pages that embed structured metadata.
+    JSON-LD (JavaScript Object Notation for Linked Data) is a method of encoding
+    linked data using JSON, and is often found in <script type="application/ld+json"> tags.
     """
     
     def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:

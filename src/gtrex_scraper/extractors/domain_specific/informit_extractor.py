@@ -6,9 +6,10 @@ This extractor understands the specific structure of Informit pages
 and extracts metadata like abstracts and keywords.
 """
 
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
 from ..base_extractor import BaseExtractor
+
 
 class InformitExtractor(BaseExtractor):
     """

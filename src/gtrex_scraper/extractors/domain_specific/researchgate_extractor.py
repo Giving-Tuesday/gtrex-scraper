@@ -6,10 +6,10 @@ This extractor understands the specific structure of ResearchGate pages
 and extracts metadata like abstracts.
 """
 
-from typing import Dict, Any, List, Optional, Union
-from bs4 import BeautifulSoup
+from typing import Any, Dict, Optional
 
 from ..base_extractor import BaseExtractor
+
 
 class ResearchGateExtractor(BaseExtractor):
     """

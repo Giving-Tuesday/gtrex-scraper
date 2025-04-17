@@ -8,11 +8,11 @@ and extracts metadata like abstracts and keywords.
 
 import json
 import re
-from typing import Dict, Any, List, Optional
-from bs4 import BeautifulSoup
+from typing import Any, Dict, Optional
 
-from ..base_extractor import BaseExtractor
 from ...utils.utils import find_largest_json_dict
+from ..base_extractor import BaseExtractor
+
 
 class HealthAffairsExtractor(BaseExtractor):
     """

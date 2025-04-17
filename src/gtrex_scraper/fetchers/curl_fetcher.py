@@ -8,10 +8,11 @@ handling advanced session patterns.
 """
 
 import asyncio
+
 from curl_cffi import requests as curl_requests
 
-from .base_fetcher import BaseFetcher
 from ..utils.logging_setup import setup_logger
+from .base_fetcher import BaseFetcher
 
 logger = setup_logger(name=__name__)
 

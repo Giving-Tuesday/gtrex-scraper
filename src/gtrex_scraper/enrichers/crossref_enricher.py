@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 import aiohttp
-import pandas as pd
 
 from gtrex_scraper.utils.utils import has_value, is_empty_or_nan
 

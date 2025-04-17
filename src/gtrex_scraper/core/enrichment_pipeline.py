@@ -4,12 +4,13 @@ EnrichmentPipeline
 Manages a sequence of enrichers that add or update metadata fields
 by querying external APIs or services (e.g., CrossRef, OpenAlex, SSRN, JSTOR).
 """
-from ..utils.utils import is_empty_or_nan
-from ..enrichers.jstor_enricher import JstorEnricher
-from ..enrichers.ssrn_enricher import SsrnEnricher
-from ..enrichers.openalex_enricher import OpenAlexEnricher
-from ..enrichers.crossref_enricher import CrossRefEnricher
 from ..core.priorities import *
+from ..enrichers.crossref_enricher import CrossRefEnricher
+from ..enrichers.jstor_enricher import JstorEnricher
+from ..enrichers.openalex_enricher import OpenAlexEnricher
+from ..enrichers.ssrn_enricher import SsrnEnricher
+from ..utils.utils import is_empty_or_nan
+
 
 class EnrichmentPipeline:
     def __init__(self, enrichers):

@@ -5,59 +5,18 @@ Contains Python data models (e.g., classes or typed dictionaries)
 that represent the common metadata format within the refactored scraper.
 """
 
-from dataclasses import dataclass, field
-from typing import List, Optional, Dict
-from pydantic import BaseModel
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel
+
 
 @dataclass
 class Creator:
     firstName: str = ""
     lastName: str = ""
     creatorType: str = "author"
-
-@dataclass
-class Metadata:
-    """
-    A dataclass representing the standardized metadata fields
-    that might be extracted by the new scraping architecture.
-    """
-    title: Optional[str] = None
-    abstractNote: Optional[str] = None
-    url: Optional[str] = None
-    doi: Optional[str] = None
-    creators: List[Creator] = field(default_factory=list)
-    publicationTitle: Optional[str] = None
-    publisher: Optional[str] = None
-    date: Optional[str] = None
-    language: Optional[str] = None
-    volume: Optional[str] = None
-    issue: Optional[str] = None
-    start_page: Optional[str] = None
-    end_page: Optional[str] = None
-    tags: List[str] = field(default_factory=list)
-    # You can add any other relevant fields that your system needs here
-
-    def to_dict(self) -> Dict:
-        """
-        Convert this metadata object to a dictionary representation.
-        """
-        return {
-            "title": self.title,
-            "abstractNote": self.abstractNote,
-            "url": self.url,
-            "doi": self.doi,
-            "creators": [creator.__dict__ for creator in self.creators],
-            "publicationTitle": self.publicationTitle,
-            "publisher": self.publisher,
-            "date": self.date,
-            "language": self.language,
-            "volume": self.volume,
-            "issue": self.issue,
-            "start_page": self.start_page,
-            "end_page": self.end_page,
-            "tags": self.tags,
-        }
 
 
 class MetadataItem(BaseModel):
@@ -80,8 +39,8 @@ class MetadataItem(BaseModel):
     key: Optional[str] = None
     version: Optional[float] = None
     itemType: Optional[str] = None
-    creators: Optional[list] = None
-    tags: Optional[list] = None
+    creators: Optional[list[Creator]] = None
+    tags: Optional[list[str]] = None
     abstractNote: Optional[str] = None
     date: Optional[datetime] = None
     publicationTitle: Optional[str] = None

@@ -9,6 +9,7 @@ fetching strategy based on HTTP status codes.
 from .base_fetcher import BaseFetcher
 from .fallback_fetcher import FallbackFetcher
 
+
 class FetcherFactory:
     def __init__(self):
         """

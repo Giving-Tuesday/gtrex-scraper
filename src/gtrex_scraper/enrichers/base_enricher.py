@@ -7,7 +7,8 @@ information from external sources (e.g., CrossRef, OpenAlex, etc.).
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+
 
 class BaseEnricher(ABC):
     """

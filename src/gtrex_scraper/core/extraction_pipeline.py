@@ -1,23 +1,19 @@
 """
-ExtractionPipeline
-
 Manages a sequence of extractors to process fetched content
 and produce metadata. Each extractor tries to add or refine metadata.
 """
 
-import asyncio
 import inspect
-from typing import Dict, Any, List
 
 from bs4 import BeautifulSoup
 
-from gtrex_scraper.utils.utils import is_empty_or_nan
-from gtrex_scraper.extractors.base_extractor import BaseExtractor
-from gtrex_scraper.extractors.zotero_extractor import ZoteroExtractor
-from gtrex_scraper.extractors.metatag_extractor import MetatagExtractor
-from gtrex_scraper.extractors.jsonld_extractor import JsonLdExtractor
-from gtrex_scraper.extractors.adobe_digital_data_extractor import AdobeDigitalDataExtractor
 from gtrex_scraper.core.priorities import *
+from gtrex_scraper.extractors.adobe_digital_data_extractor import AdobeDigitalDataExtractor
+from gtrex_scraper.extractors.jsonld_extractor import JsonLdExtractor
+from gtrex_scraper.extractors.metatag_extractor import MetatagExtractor
+from gtrex_scraper.extractors.zotero_extractor import ZoteroExtractor
+from gtrex_scraper.utils.utils import is_empty_or_nan
+
 
 class ExtractionPipeline:
     def __init__(self, extractors):
@@ -33,17 +29,15 @@ class ExtractionPipeline:
 
     async def process(self, content, article_info):
         """
-        Process fetched content with each extractor in sequence.
-        Whenever an extractor can extract, it merges new data with the current metadata.
+        Processes content with extractors in sequence, merging results by priority.
 
         Args:
-            content (str or dict): The fetched content to analyze. Could be HTML or PDF data.
-            article_info (dict): Additional info (e.g. domain, url, id) that extractors may need.
+            content (str or dict): The fetched content (HTML or PDF data)
+            article_info (dict): Additional info (domain, url, id)
 
         Returns:
-            tuple: (metadata, source_priorities) where metadata is a dictionary containing all
-                combined metadata from the extractors, and source_priorities is a dictionary
-                tracking which source provided each field.
+            tuple: (metadata, source_priorities)
+        
         """
         # Initialize metadata with article_info
         metadata = dict(article_info)  # Start with all article_info fields

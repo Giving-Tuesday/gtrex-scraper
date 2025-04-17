@@ -5,35 +5,36 @@ Creates appropriate extractor instances for different content types.
 This factory initializes and returns all available extractors to be used by the metadata pipeline.
 """
 
-from typing import List, Dict, Any, Optional
-from .base_extractor import BaseExtractor
-from .metatag_extractor import MetatagExtractor
-from .jsonld_extractor import JsonLdExtractor
-from .zotero_extractor import ZoteroExtractor
-from .adobe_digital_data_extractor import AdobeDigitalDataExtractor
+from typing import Any, Dict, List
 
+from .adobe_digital_data_extractor import AdobeDigitalDataExtractor
+from .base_extractor import BaseExtractor
 from .domain_specific import (
-    ScienceDirectExtractor, 
-    TandfonlineExtractor,
-    SpringerExtractor,
-    WileyExtractor,
-    FrontiersExtractor,
-    PlosExtractor,
-    SageExtractor,
-    ResearchGateExtractor,
-    OUPExtractor,
-    MDPIExtractor,
-    EmeraldExtractor,
-    TaylorFrancisExtractor,
-    GuilfordJournalsExtractor,
-    UChicagoJournalsExtractor,
-    HealthAffairsExtractor,
-    DeGruyterExtractor,
     AOMJournalsExtractor,
     BristolUniversityPressExtractor,
+    DeGruyterExtractor,
+    EmeraldExtractor,
+    FrontiersExtractor,
+    GuilfordJournalsExtractor,
+    HealthAffairsExtractor,
+    InformitExtractor,
+    MDPIExtractor,
+    OUPExtractor,
+    PlosExtractor,
     ProQuestExtractor,
-    InformitExtractor
+    ResearchGateExtractor,
+    SageExtractor,
+    ScienceDirectExtractor,
+    SpringerExtractor,
+    TandfonlineExtractor,
+    TaylorFrancisExtractor,
+    UChicagoJournalsExtractor,
+    WileyExtractor,
 )
+from .jsonld_extractor import JsonLdExtractor
+from .metatag_extractor import MetatagExtractor
+from .zotero_extractor import ZoteroExtractor
+
 
 class ExtractorFactory:
     def __init__(self):

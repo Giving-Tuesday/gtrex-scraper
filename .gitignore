@@ -173,6 +173,7 @@ cython_debug/
 *.csv
 *.pkl
 *.json
+!docs/prompt_dataset.json
 *.pdf
 
 # Ignore all files in notebooks directory except .gitkeep

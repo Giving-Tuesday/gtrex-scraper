@@ -6,10 +6,10 @@ This extractor understands the specific structure of AOM Journals pages
 and extracts metadata like abstracts and keywords.
 """
 
-from typing import Dict, Any, List, Optional
-from bs4 import BeautifulSoup
+from typing import Any, Dict, Optional
 
 from ..base_extractor import BaseExtractor
+
 
 class AOMJournalsExtractor(BaseExtractor):
     """

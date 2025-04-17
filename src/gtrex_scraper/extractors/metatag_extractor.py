@@ -1,22 +1,21 @@
 """
-metatag_extractor.py
-
 Extracts metadata from HTML meta tags using a standardized mapping.
 """
 
-import re
-from datetime import datetime
-from collections import defaultdict
 import html
-from typing import Dict, Any, List, Optional
+import re
+from collections import defaultdict
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
 from bs4 import BeautifulSoup
 
 from .base_extractor import BaseExtractor
 
+
 class MetatagExtractor(BaseExtractor):
     """
-    Extracts metadata from HTML meta tags using a standardized mapping
-    of metadata fields to their corresponding meta tag names.
+    Implements extraction logic for HTML meta tags with priority-based field mapping.
     """
     @staticmethod
     def get_undefined_meta_tags(soup: BeautifulSoup) -> set:
@@ -53,8 +52,8 @@ class MetatagExtractor(BaseExtractor):
         "date": ["citation_date", "citation_year", "citation_online_date", "citation_publication_date", "dcterms.issued", "dc.date", "prism.publicationDate", "prism.coverDate", "prism.copyrightYear", "bepress_citation_date", "bepress_citation_online_date", "article:published_time"],
         "language": ["citation_language", "dc.language", "dcterms.language"],
         "doi": ["citation_doi", "dc.identifier", "dcterms.identifier", "prism.doi", "bepress_citation_doi", "dc.DOI", "dcterms.bibliographicCitation", "DOI"],
-        "issn": ["citation_issn", "dc.identifier.issn", "prism.issn", "prism.eIssn", "bepress_citation_issn"],
-        "isbn": ["citation_isbn", "dc.identifier.isbn", "prism.isbn"],
+        "ISSN": ["citation_issn", "dc.identifier.issn", "prism.issn", "prism.eIssn", "bepress_citation_issn", "citation_eIssn"],
+        "ISBN": ["citation_isbn", "dc.identifier.isbn", "prism.isbn"],
         "volume": ["citation_volume", "prism.volume", "prism.seriesNumber", "eprints.volume", "bepress_citation_volume"],
         "issue": ["citation_issue", "prism.number", "prism.issueIdentifier", "eprints.number", "bepress_citation_issue"],
         "pages": ["eprints.pagerange", "prism.pageRange"],
@@ -120,12 +119,12 @@ class MetatagExtractor(BaseExtractor):
             # Extract metadata from meta tags
             metadata = self._extract_from_meta_tags(meta_tags)
             
-            # Unescape HTML entities in text fields
             for key, value in metadata.items():
                 if isinstance(value, str):
                     metadata[key] = html.unescape(value)
                 elif isinstance(value, list) and key != "creators":
-                    metadata[key] = list(set([html.unescape(item) if isinstance(item, str) else item for item in value]))
+                    deduplicated = list(set([html.unescape(item) if isinstance(item, str) else item for item in value]))
+                    metadata[key] = deduplicated[0] if len(deduplicated) == 1 else deduplicated
             
             return metadata
         except Exception as e:
@@ -337,7 +336,6 @@ class MetatagExtractor(BaseExtractor):
         if re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
             return date_str
         
-        # Try to parse with each format
         for fmt in date_formats:
             try:
                 parsed_date = datetime.strptime(date_str, fmt)

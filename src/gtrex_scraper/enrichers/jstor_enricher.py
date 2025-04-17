@@ -5,16 +5,17 @@ Enriches metadata using JSTOR data, fetched directly from JSTOR pages.
 This enricher is particularly useful for academic articles hosted on JSTOR.
 """
 
-import re
 import asyncio
+import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, Optional
 
 from curl_cffi import requests as curl_requests
 
 from gtrex_scraper.utils.utils import is_empty_or_nan
 
 from .base_enricher import BaseEnricher
+
 
 class JstorEnricher(BaseEnricher):
     """

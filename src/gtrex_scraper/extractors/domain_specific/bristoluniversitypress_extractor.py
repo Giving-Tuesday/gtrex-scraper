@@ -6,10 +6,10 @@ This extractor understands the specific structure of Bristol University Press pa
 and extracts metadata like abstracts and keywords.
 """
 
-from typing import Dict, Any, List, Optional, Set
-from bs4 import BeautifulSoup
+from typing import Any, Dict, Optional, Set
 
 from ..base_extractor import BaseExtractor
+
 
 class BristolUniversityPressExtractor(BaseExtractor):
     """

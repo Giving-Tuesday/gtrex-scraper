@@ -7,10 +7,10 @@ and extracts metadata like abstracts and keywords.
 """
 
 import json
-from typing import Dict, Any, List, Optional, Union
-from bs4 import BeautifulSoup
+from typing import Any, Dict, Optional
 
 from ..base_extractor import BaseExtractor
+
 
 class TaylorFrancisExtractor(BaseExtractor):
     """

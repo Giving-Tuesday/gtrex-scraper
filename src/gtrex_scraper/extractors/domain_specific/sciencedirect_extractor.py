@@ -8,11 +8,13 @@ and extracts metadata from their JSON state object.
 
 import json
 import re
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
+
 from bs4 import Comment
 
-from ..base_extractor import BaseExtractor
 from ...utils.utils import find_largest_json_dict
+from ..base_extractor import BaseExtractor
+
 
 class ScienceDirectExtractor(BaseExtractor):
     """
@@ -258,5 +260,5 @@ class ScienceDirectExtractor(BaseExtractor):
                             if kw_item.get("#name") == "keyword":
                                 for part in kw_item.get("$$", []):
                                     if part.get("#name") == "text" and "_" in part:
-                                        tags.append({"tag": part["_"], "type": 1})
+                                        tags.append(part["_"])
         return tags

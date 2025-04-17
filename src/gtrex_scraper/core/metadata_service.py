@@ -1,12 +1,8 @@
 """
-MetadataService
-
-The core facade that coordinates fetching, extracting, and enriching metadata.
-This service provides a simple interface for users to request metadata extraction
+Core facade that coordinates fetching, extracting, and enriching metadata.
+Provides a simple interface for users to request metadata extraction
 without needing direct knowledge of how fetchers, extractors, or enrichers work.
 """
-
-import asyncio
 
 class MetadataService:
     def __init__(self, fetcher_factory, extraction_pipeline, enrichment_pipeline):
@@ -25,21 +21,14 @@ class MetadataService:
 
     async def extract_metadata(self, article_info):
         """
-        Primary method to manage the workflow of fetching content, extracting metadata,
-        and enriching the results.
+        Manages the workflow of fetching content, extracting and enriching metadata.
 
         Args:
             article_info (dict): Information about the article or URL to process.
-                e.g., {
-                    'url': 'https://sciencedirect.com/article/...',
-                    'domain': 'sciencedirect.com',
-                    'id': '12345'
-                    ...
-                }
+                e.g., {'url': '...', 'domain': '...', 'id': '...'}
 
         Returns:
-            dict: Enriched metadata dictionary with fields like 'title', 'authors',
-                  'abstract', etc.
+            dict: Enriched metadata dictionary with fields like 'title', 'authors', etc.
         """
         # 1. Determine the best fetcher for this URL
         fetcher = self.fetcher_factory.create_fetcher(article_info)

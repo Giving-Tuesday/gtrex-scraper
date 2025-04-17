@@ -6,10 +6,10 @@ This extractor understands the specific structure of Frontiers pages
 and extracts metadata like abstracts and keywords.
 """
 
-from typing import Dict, Any, List, Optional, Union
-from bs4 import BeautifulSoup
+from typing import Any, Dict, Optional
 
 from ..base_extractor import BaseExtractor
+
 
 class FrontiersExtractor(BaseExtractor):
     """

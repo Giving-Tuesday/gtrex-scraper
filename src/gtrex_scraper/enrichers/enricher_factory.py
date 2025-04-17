@@ -5,18 +5,16 @@ Creates and manages enricher instances for different metadata enrichment sources
 This allows dynamic loading of enrichers based on metadata characteristics.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List
 
 from .base_enricher import BaseEnricher
 
-# Import all standard enrichers
 try:
     from .crossref_enricher import CrossRefEnricher
-    from .openalex_enricher import OpenAlexEnricher
     from .jstor_enricher import JstorEnricher
+    from .openalex_enricher import OpenAlexEnricher
     from .ssrn_enricher import SsrnEnricher
 except ImportError as e:
-    # Handle the case where some enrichers aren't available
     import logging
     logging.warning(f"Could not import one or more enrichers: {e}")
 

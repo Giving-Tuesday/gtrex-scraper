@@ -8,12 +8,12 @@ This enricher is particularly useful for academic papers hosted on SSRN.
 import asyncio
 import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import pandas as pd
 from curl_cffi import requests as curl_requests
 
-from ..utils.utils import has_value, is_empty_or_nan
+from ..utils.utils import is_empty_or_nan
 from .base_enricher import BaseEnricher
 
 

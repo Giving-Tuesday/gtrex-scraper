@@ -1,25 +1,23 @@
-# This file indicates that "src/gtrex_scraper.extractors.domain_specific" is a Python package.
-
-from .tandfonline_extractor import TandfonlineExtractor
-from .springer_extractor import SpringerExtractor
-from .wiley_extractor import WileyExtractor
-from .frontiers_extractor import FrontiersExtractor
-from .plos_extractor import PlosExtractor
-from .sage_extractor import SageExtractor
-from .researchgate_extractor import ResearchGateExtractor
-from .oup_extractor import OUPExtractor
-from .mdpi_extractor import MDPIExtractor
-from .emerald_extractor import EmeraldExtractor
-from .sciencedirect_extractor import ScienceDirectExtractor
-from .taylorfrancis_extractor import TaylorFrancisExtractor
-from .guilfordjournals_extractor import GuilfordJournalsExtractor
-from .uchicagojournals_extractor import UChicagoJournalsExtractor
-from .healthaffairs_extractor import HealthAffairsExtractor
-from .degruyter_extractor import DeGruyterExtractor
 from .aomjournals_extractor import AOMJournalsExtractor
 from .bristoluniversitypress_extractor import BristolUniversityPressExtractor
-from .proquest_extractor import ProQuestExtractor
+from .degruyter_extractor import DeGruyterExtractor
+from .emerald_extractor import EmeraldExtractor
+from .frontiers_extractor import FrontiersExtractor
+from .guilfordjournals_extractor import GuilfordJournalsExtractor
+from .healthaffairs_extractor import HealthAffairsExtractor
 from .informit_extractor import InformitExtractor
+from .mdpi_extractor import MDPIExtractor
+from .oup_extractor import OUPExtractor
+from .plos_extractor import PlosExtractor
+from .proquest_extractor import ProQuestExtractor
+from .researchgate_extractor import ResearchGateExtractor
+from .sage_extractor import SageExtractor
+from .sciencedirect_extractor import ScienceDirectExtractor
+from .springer_extractor import SpringerExtractor
+from .tandfonline_extractor import TandfonlineExtractor
+from .taylorfrancis_extractor import TaylorFrancisExtractor
+from .uchicagojournals_extractor import UChicagoJournalsExtractor
+from .wiley_extractor import WileyExtractor
 
 __all__ = [
     "TandfonlineExtractor",

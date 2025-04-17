@@ -6,14 +6,15 @@ to scholarly metadata.
 """
 
 import asyncio
-import aiohttp
 import html
-import pandas as pd
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
+
+import aiohttp
 
 from gtrex_scraper.utils.utils import has_value, is_empty_or_nan
 
 from .base_enricher import BaseEnricher
+
 
 class OpenAlexEnricher(BaseEnricher):
     """

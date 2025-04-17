@@ -7,6 +7,7 @@ A fetcher is responsible for retrieving content from a URL (e.g., HTML, PDF, etc
 
 from abc import ABC, abstractmethod
 
+
 class BaseFetcher(ABC):
     """
     Abstract base class for fetchers. Each fetcher must implement:

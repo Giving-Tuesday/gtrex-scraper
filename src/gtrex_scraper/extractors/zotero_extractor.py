@@ -1,25 +1,24 @@
 """
-zotero_extractor.py
-
 A specialized extractor for fetching and cleaning metadata from the Zotero translation server.
 This extractor handles communication with the locally running translation server
 and processes the returned data.
 """
 
 import asyncio
-import re
 import html
-import numpy as np
-from typing import Dict, List, Any
+import re
+from typing import Any, Dict
 from urllib.parse import urlparse
+
+import numpy as np
 import pandas as pd
 import requests
 from requests_futures.sessions import FuturesSession
 
 from gtrex_scraper.utils.utils import has_value, is_empty_or_nan
 
-from .base_extractor import BaseExtractor
 from ..utils.logging_setup import setup_logger
+from .base_extractor import BaseExtractor
 
 logger = setup_logger(name=__name__)
 
@@ -154,6 +153,7 @@ class ZoteroExtractor(BaseExtractor):
             df['language'] = df['language'].map(lambda x: lang_map.get(x, x) if pd.notna(x) else x)
         
         df['tags'] = df['tags'].map(lambda x: np.nan if x in [[],'[]'] else x)
+        df['tags'] =  df['tags'].map(lambda keywords: [keyword['tag'].strip() for keyword in keywords] if isinstance(keywords, list) else keywords)
 
         # HTML decode text fields
         for col in df.columns:
@@ -311,7 +311,10 @@ class ZoteroExtractor(BaseExtractor):
         """
         # Copy to avoid modifying the original
         cleaned = dict(data)
-        
+                
+        if cleaned.get("tags"):
+            cleaned['tags'] = [keyword['tag'].strip() for keyword in cleaned['tags']]
+
         # Parse dates
         if 'date' in cleaned:
             cleaned['date'] = self.__class__._parse_date(cleaned['date'])

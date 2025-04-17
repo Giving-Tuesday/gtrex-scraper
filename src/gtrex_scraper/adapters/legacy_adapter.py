@@ -7,10 +7,8 @@ This adapter wraps the new architecture in the familiar interfaces of GoogleScho
 and MetadataExtractor from the old codebase.
 """
 
-import asyncio
 import logging
-from pathlib import Path
-from typing import Dict, List, Union, Optional, Any
+from typing import Dict, List, Union, Any
 
 import pandas as pd
 from bs4 import BeautifulSoup

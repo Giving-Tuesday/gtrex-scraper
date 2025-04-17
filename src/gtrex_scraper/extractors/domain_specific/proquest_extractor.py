@@ -7,11 +7,13 @@ and extracts metadata like titles, authors, publication details, etc.
 """
 
 import re
+from typing import Any, Dict, Optional
+
 import pandas as pd
-from typing import Dict, Any, Optional
 from bs4 import BeautifulSoup
 
 from ..base_extractor import BaseExtractor
+
 
 class ProQuestExtractor(BaseExtractor):
     """

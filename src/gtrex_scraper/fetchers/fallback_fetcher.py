@@ -6,16 +6,13 @@ A simple progressive fetcher that tries different fetching methods in sequence:
 2. If that returns a 403 status code, try with curl requests
 3. If that still returns a 403, use Playwright as a last resort
 """
-
 import aiohttp
-import asyncio
-import logging
 
-from .base_fetcher import BaseFetcher
-from .http_fetcher import HttpFetcher
-from .curl_fetcher import CurlFetcher
-from .playwright_fetcher import PlaywrightFetcher
 from ..utils.logging_setup import setup_logger
+from .base_fetcher import BaseFetcher
+from .curl_fetcher import CurlFetcher
+from .http_fetcher import HttpFetcher
+from .playwright_fetcher import PlaywrightFetcher
 
 logger = setup_logger(name=__name__)
 
@@ -75,7 +72,7 @@ class FallbackFetcher(BaseFetcher):
         except Exception as e:
             logger.error(f"Error with HttpFetcher: {str(e)}")
         
-        # 2. Next, try with curl requests
+        # 2. Next, try with curl_cffi (mimics browsers' TLS/JA3 and HTTP/2 fingerprints)
         curl_content = ""
         try:
             logger.info(f"Step 2: Attempting to fetch {url} with CurlFetcher")
