@@ -41,15 +41,15 @@ class GoogleScholarFetcher:
     Handles the search logic, results parsing, and metadata extraction.
     """
     
-    article_citation_id_data_clk_pat = re.compile(r"&d=(\d+)")
-    article_citation_id_pat = re.compile(r'href="/scholar\?cites=(\d+)')
-    author_citation_id_pat = re.compile(r"/citations\?user=(.*?)&")
-    num_results_pat = re.compile(r"(\d{1,3}(?:[.,]\d{3})*) results")
-    url = 'https://scholar.google.com/scholar'
-    headers = {
+    ARTICLE_CITATION_ID_DATA_CLK_PAT = re.compile(r"&d=(\d+)")
+    ARTICLE_CITATION_ID_PAT = re.compile(r'href="/scholar\?cites=(\d+)')
+    AUTHOR_CITATION_ID_PAT = re.compile(r"/citations\?user=(.*?)&")
+    NUM_RESULTS_PAT = re.compile(r"(\d{1,3}(?:[.,]\d{3})*) results")
+    URL = 'https://scholar.google.com/scholar'
+    HEADERS = {
         'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
     }
-    strainer = SoupStrainer("div", id='gs_res_ccl')
+    STRAINER = SoupStrainer("div", id='gs_res_ccl')
     
     def __init__(self, use_gateway: bool = True, use_openai: bool = False, 
                  log_level=logging.DEBUG, log_file=PROJECT_DIR/"scraper.log"):
@@ -78,7 +78,7 @@ class GoogleScholarFetcher:
             if not os.getenv('AWS_SECRET_ACCESS_KEY'):
                 raise EnvironmentError("AWS_SECRET_ACCESS_KEY environment variable is required but not set")
             self.gateway = ApiGateway("https://scholar.google.com", regions=EXTRA_REGIONS, verbose=False)
-            self.gateway.start()
+            self.gateway.start(force=True)
         
         self.use_openai = use_openai
         self.openai_parser = None
@@ -124,7 +124,7 @@ class GoogleScholarFetcher:
                 session.cookies.update({"NID": initial_response.cookies["NID"]})
                 
             # Fetch search results
-            resp = session.get(self.url, headers=self.headers, params=params)
+            resp = session.get(self.URL, headers=self.HEADERS, params=params)
             if resp.status_code == 200:
                 soup = BeautifulSoup(resp.text, features="lxml")
                 num_results_div = soup.find("div", id='gs_ab_md')
@@ -133,7 +133,7 @@ class GoogleScholarFetcher:
                 if "there has been an internal server error" in soup.text:
                     logger.warning(f"Google Scholar internal server error encountered for search term '{search_term}'. Retrying with start=0...")
                     params['start'] = '0'
-                    resp = session.get(self.url, headers=self.headers, params=params)
+                    resp = session.get(self.URL, headers=self.HEADERS, params=params)
                     if resp.status_code == 200:
                         soup = BeautifulSoup(resp.text, features="lxml")
                         num_results_div = soup.find("div", id='gs_ab_md')
@@ -141,7 +141,7 @@ class GoogleScholarFetcher:
                 # Extract total results count
                 if num_results_div:
                     num_results_string = num_results_div.find("div", class_='gs_ab_mdw').text
-                    if match := self.num_results_pat.search(num_results_string):
+                    if match := self.NUM_RESULTS_PAT.search(num_results_string):
                         num_results = int(match.group(1).replace(',', '').replace('.', ''))
                         return num_results
                     else:
@@ -168,7 +168,7 @@ class GoogleScholarFetcher:
         if title_tag:
             if not title_tag.a:
                 entry["title"] = title_tag.text.replace("[CITATION][C]",'')  # for non-hyperlinked results
-                match = self.article_citation_id_pat.search(str(result))
+                match = self.ARTICLE_CITATION_ID_PAT.search(str(result))
                 if match:
                     entry['article_citation_id'] = match.group(1)
                 else:
@@ -176,13 +176,13 @@ class GoogleScholarFetcher:
             else:
                 entry["title"] = title_tag.a.text
                 entry["link"] = unquote(title_tag.a["href"])
-                entry['article_citation_id'] = self.article_citation_id_data_clk_pat.search(title_tag.a['data-clk']).group(1)
+                entry['article_citation_id'] = self.ARTICLE_CITATION_ID_DATA_CLK_PAT.search(title_tag.a['data-clk']).group(1)
 
         author_source_tag = result.find("div", class_="gs_a")
         if author_source_tag:
             entry["authors_source"] = author_source_tag.text
             if author_url := author_source_tag.find("a", href=True):
-                entry['author_citation_id'] = self.author_citation_id_pat.search(
+                entry['author_citation_id'] = self.AUTHOR_CITATION_ID_PAT.search(
                     author_url['href']).group(1)
             else:
                 entry['author_citation_id'] = np.nan
@@ -294,14 +294,14 @@ class GoogleScholarFetcher:
         
         # First attempt - fetch all pages concurrently
         with FuturesSession(max_workers=5) as session:
-            session.headers.update(self.headers)
+            session.headers.update(self.HEADERS)
             if self.gateway:
                 session.mount('https://scholar.google.com/', self.gateway)
                 
-            futures = [session.get(self.url, params=params) for params in all_params_list]
+            futures = [session.get(self.URL, params=params) for params in all_params_list]
             futures_to_index = {future: idx for idx, future in enumerate(futures)}
             
-            progress_desc = f"Fetching results from multiple URLs"
+            progress_desc = "Fetching results from multiple URLs"
             progress_bar = tqdm(total=len(futures), desc=progress_desc, colour="green")
             for future in as_completed(futures):
                 try:
@@ -333,7 +333,7 @@ class GoogleScholarFetcher:
                 if self.gateway:
                     session.mount('https://scholar.google.com/', self.gateway)
                     
-                retry_futures = [session.get(self.url, headers=self.headers, params=params) 
+                retry_futures = [session.get(self.URL, headers=self.HEADERS, params=params) 
                             for params, _ in failed_params]
                 retry_progress = tqdm(total=len(retry_futures), 
                                     desc=f"Retry attempt {retry_count}/{max_retries}", 
@@ -402,7 +402,7 @@ class GoogleScholarFetcher:
         # Parse the response content
         soups = []
         for page_response in _search_results:
-            soup = BeautifulSoup(page_response.text, parse_only=self.strainer, features="lxml")
+            soup = BeautifulSoup(page_response.text, parse_only=self.STRAINER, features="lxml")
             soup.page_number = page_response.page_number  # Transfer page number from response to soup
             soups.append(soup)
 
@@ -449,7 +449,7 @@ class GoogleScholarFetcher:
             List[BeautifulSoup]: List of BeautifulSoup objects containing parsed search results
         """
         # Build the search URL
-        search_url = f"{self.url}?q={search_term}&hl=en&as_sdt=0,5&num=21"
+        search_url = f"{self.URL}?q={search_term}&hl=en&as_sdt=0,5&num=21"
         return self.get_results_from_url(search_url)
         
     def get_cluster_results(self, cluster_id: str, max_results: int = 100, **kwargs) -> List[BeautifulSoup]:
@@ -470,7 +470,7 @@ class GoogleScholarFetcher:
             num_param = 21
             
         # Build the cluster URL
-        cluster_url = f"{self.url}?cluster={cluster_id}&hl=en&as_sdt=0,5&num={num_param}"
+        cluster_url = f"{self.URL}?cluster={cluster_id}&hl=en&as_sdt=0,5&num={num_param}"
         
         # Add any additional parameters
         for key, value in kwargs.items():
@@ -526,7 +526,7 @@ class GoogleScholarFetcher:
         # Build a flat list of soups, each tagged with its source_url
         soups: List[BeautifulSoup] = []
         for page_response in _search_results:
-            soup = BeautifulSoup(page_response.text, parse_only=self.strainer, features="lxml")
+            soup = BeautifulSoup(page_response.text, parse_only=self.STRAINER, features="lxml")
             soup.page_number = page_response.page_number
             soup.source_url = page_response.source_url
             soups.append(soup)
@@ -574,6 +574,9 @@ class GoogleScholarFetcher:
         if 'cited_by' in df.columns:
             df['cited_by'] = df['cited_by'].str.replace("Cited by ",'', regex=False).astype(float)
         
+        if 'description' in df.columns:
+            df['description'] = df['description'].str.replace("…",'').str.strip()
+
         # Extract PDF and cached URLs from other_links
         df['pdf_url'] = df['other_links'].apply(self._extract_link_from_other_links, link_type='pdf')
         df['cached_url'] = df['other_links'].apply(self._extract_link_from_other_links, link_type='cached')
@@ -652,7 +655,7 @@ class GoogleScholarFetcher:
         if self.openai_parser is None:
             try:
                 from .openai_parser import OpenAIParser
-                self.openai_parser = OpenAIParser(self.client, self.author_citation_id_pat)
+                self.openai_parser = OpenAIParser(self.client, self.AUTHOR_CITATION_ID_PAT)
             except ImportError:
                 raise ImportError("Could not import OpenAI parser module. Make sure it exists in the package.")
         

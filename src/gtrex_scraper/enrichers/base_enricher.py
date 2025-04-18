@@ -3,7 +3,7 @@ base_enricher.py
 
 Defines an abstract base class for all enricher implementations.
 An enricher is responsible for enriching metadata with additional
-information from external sources (e.g., CrossRef, OpenAlex, etc.).
+information from external sources (e.g., Crossref, OpenAlex, etc.).
 """
 
 from abc import ABC, abstractmethod

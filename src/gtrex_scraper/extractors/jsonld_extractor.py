@@ -13,6 +13,16 @@ class JsonLdExtractor(BaseExtractor):
     JSON-LD (JavaScript Object Notation for Linked Data) is a method of encoding
     linked data using JSON, and is often found in <script type="application/ld+json"> tags.
     """
+    TYPE_MAP = {
+        'ScholarlyArticle': 'journalArticle',
+        'Article': 'magazineArticle',
+        'TechArticle': 'report',
+        'MedicalScholarlyArticle': 'journalArticle',
+        'Chapter': 'bookSection',
+        'Book': 'book',
+        'Thesis': 'thesis',
+        'Report': 'report'
+    }
     
     def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
@@ -174,22 +184,11 @@ class JsonLdExtractor(BaseExtractor):
             elif isinstance(data['keywords'], str):
                 metadata['tags'] = [kw.strip() for kw in data['keywords'].split(',')]
         
-        # Map @type to itemType
-        type_mapping = {
-            'ScholarlyArticle': 'journalArticle',
-            'Article': 'magazineArticle',
-            'TechArticle': 'report',
-            'MedicalScholarlyArticle': 'journalArticle',
-            'Chapter': 'bookSection',
-            'Book': 'book',
-            'Thesis': 'thesis',
-            'Report': 'report'
-        }
         
         # Get type and map it to itemType
         content_type = data.get('@type', 'ScholarlyArticle')
         if isinstance(content_type, str):
-            for schema_type, zotero_type in type_mapping.items():
+            for schema_type, zotero_type in self.TYPE_MAP.items():
                 if schema_type.lower() in content_type.lower():
                     metadata['itemType'] = zotero_type
                     break

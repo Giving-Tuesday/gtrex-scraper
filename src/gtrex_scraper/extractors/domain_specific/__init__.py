@@ -1,3 +1,15 @@
+"""
+Domain-Specific Extractors Module - Publisher-specific metadata extractors
+
+This module contains specialized extractors for specific academic publishers,
+platforms, and repositories. Each extractor is tailored to the unique structure
+and metadata format of a particular scholarly content provider.
+
+These extractors have the highest priority in the extraction pipeline as they
+are specifically designed for their target domains and can extract the most
+accurate and complete metadata.
+"""
+
 from .aomjournals_extractor import AOMJournalsExtractor
 from .bristoluniversitypress_extractor import BristolUniversityPressExtractor
 from .degruyter_extractor import DeGruyterExtractor

@@ -14,6 +14,10 @@ from .base_fetcher import BaseFetcher
 logger = setup_logger(name=__name__)
 
 class PDFFetcher(BaseFetcher):
+    HEADERS = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
+     }
+    
     def __init__(self, documents_dir=None):
         """
         Initialize the PDF fetcher.
@@ -63,10 +67,8 @@ class PDFFetcher(BaseFetcher):
             
             # Fetch the PDF content
             async with aiohttp.ClientSession() as session:
-                headers = {
-                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
-                }
-                async with session.get(url, headers=headers) as response:
+           
+                async with session.get(url, headers=self.HEADERS) as response:
                     if response.status != 200:
                         logger.error(f"Failed to fetch PDF from {url}: {response.status}")
                         return None

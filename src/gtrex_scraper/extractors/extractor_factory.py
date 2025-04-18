@@ -32,6 +32,7 @@ from .domain_specific import (
     UChicagoJournalsExtractor,
     WileyExtractor,
 )
+from .enhanced_abstract_extractor import EnhancedAbstractExtractor
 from .jsonld_extractor import JsonLdExtractor
 from .metatag_extractor import MetatagExtractor
 from .zotero_extractor import ZoteroExtractor
@@ -82,6 +83,7 @@ class ExtractorFactory:
         self.register_extractor(JsonLdExtractor())
         self.register_extractor(DataLayerExtractor())
         self.register_extractor(AdobeDigitalDataExtractor())
+        self.register_extractor(EnhancedAbstractExtractor())  # Lowest priority - runs as fallback
     def register_extractor(self, extractor: BaseExtractor) -> None:
         """
         Register a new extractor to be used by the factory.

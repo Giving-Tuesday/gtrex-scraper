@@ -8,6 +8,7 @@ fetching strategy based on HTTP status codes.
 
 from .base_fetcher import BaseFetcher
 from .fallback_fetcher import FallbackFetcher
+from .resolved_fetcher import ResolvedFetcher
 
 
 class FetcherFactory:
@@ -19,13 +20,18 @@ class FetcherFactory:
 
     def create_fetcher(self, article_info) -> BaseFetcher:
         """
-        Returns a FallbackFetcher that will try different fetching methods in sequence.
+        Returns a fetcher that implements progressive fetching and URL resolution.
 
         Args:
             article_info (dict): May include keys like 'url', 'domain', etc.
 
         Returns:
-            An instance of FallbackFetcher.
+            An instance of ResolvedFetcher wrapping a FallbackFetcher.
         """
-        # Always return our FallbackFetcher that implements progressive fetching
-        return FallbackFetcher()
+        # Create the base fallback fetcher
+        base_fetcher = FallbackFetcher()
+        
+        # Wrap it in a ResolvedFetcher to add URL resolution
+        resolved_fetcher = ResolvedFetcher(base_fetcher)
+        
+        return resolved_fetcher

@@ -28,7 +28,30 @@ class ZoteroExtractor(BaseExtractor):
     metadata for academic publications.
 
     """
+    LANGUAGE_MAP = {
+        "en": "en", "eng": "en", "English": "en", "en_US": "en", "en-US": "en",
+        "zh": "zh", "swe": "sv"
+    }
 
+    DATE_FORMATS = [
+        '%Y-%m-%d', # "2023-01-05"
+        '%Y/%-m/%-d', # "2023/1/5"
+        '%Y/%m/%d', # 2023/01/05
+        '%m/%Y', # "01/2023"
+        '%Y', # "2023"
+        '%-m/%Y', # "1/2023"
+        '%b %d, %Y', # "Jan 05, 2023"
+        '%B %d, %Y', # "January 05, 2023"
+        '%Y/%-m', # '2023/5'
+        '%Y/%m', # '2023/05'
+        '%Y-%m', # 2023-05
+        '%B %Y', # 'January 2023'
+        "%Y %b %d", # '2023 Jan 05',
+        "%Y-%m-%dT%H:%M:%SZ", # '2023-01-05T00:00:00Z'
+        "%Y %b", # '2023 Jan'
+    ]
+    DOI_PAT = re.compile(r"(10\.[^/]*(?:/[^/]*)?)")
+    
     @classmethod
     def extract_batch(cls, urls_or_df, translation_server_url: str = "http://127.0.0.1:1969", max_workers: int = 10) -> pd.DataFrame:
         """
@@ -216,8 +239,6 @@ class ZoteroExtractor(BaseExtractor):
                 merged_df['doi'] = merged_df['doi'].str.extract(r'(10\..*)')[0].str.lower()
         
         return merged_df
-    # Regular expression for DOI extraction
-    doi_pat = re.compile(r"(10\.[^/]*(?:/[^/]*)?)")
     
     def __init__(self, translation_server_url: str = "http://127.0.0.1:1969"):
         """
@@ -323,7 +344,7 @@ class ZoteroExtractor(BaseExtractor):
         if has_value(cleaned.get('DOI')):
             # Extract the DOI number without the URL prefix
             if cleaned['DOI'].startswith(('https://', 'http://')):
-                cleaned['doi'] = self.doi_pat.search(cleaned['DOI']).group(1).lower() if self.doi_pat.search(cleaned['DOI']) else cleaned['DOI']
+                cleaned['doi'] = self.DOI_PAT.search(cleaned['DOI']).group(1).lower() if self.DOI_PAT.search(cleaned['DOI']) else cleaned['DOI']
             else:
                 cleaned['doi'] = cleaned['DOI']
             cleaned.pop('DOI', None)
@@ -341,12 +362,8 @@ class ZoteroExtractor(BaseExtractor):
         
         # Normalize language codes
         if 'language' in cleaned:
-            lang_map = {
-                "en": "en", "eng": "en", "English": "en", "en_US": "en", "en-US": "en",
-                "zh": "zh", "swe": "sv"
-            }
-            if cleaned['language'] in lang_map:
-                cleaned['language'] = lang_map[cleaned['language']]
+            if cleaned['language'] in self.LANGUAGE_MAP:
+                cleaned['language'] = self.LANGUAGE_MAP[cleaned['language']]
         
         
         # HTML decode any text fields
@@ -382,25 +399,8 @@ class ZoteroExtractor(BaseExtractor):
                 elif day == '00' and month != '00':
                     return pd.to_datetime(f"{year}-{month}-01")
         
-        formats = [
-            '%Y-%m-%d', # "2023-01-05"
-            '%Y/%-m/%-d', # "2023/1/5"
-            '%Y/%m/%d', # 2023/01/05
-            '%m/%Y', # "01/2023"
-            '%Y', # "2023"
-            '%-m/%Y', # "1/2023"
-            '%b %d, %Y', # "Jan 05, 2023"
-            '%B %d, %Y', # "January 05, 2023"
-            '%Y/%-m', # '2023/5'
-            '%Y/%m', # '2023/05'
-            '%Y-%m', # 2023-05
-            '%B %Y', # 'January 2023'
-            "%Y %b %d", # '2023 Jan 05',
-            "%Y-%m-%dT%H:%M:%SZ", # '2023-01-05T00:00:00Z'
-            "%Y %b", # '2023 Jan'
-        ]
         
-        for fmt in formats:
+        for fmt in cls.DATE_FORMATS:
             try:
                 return pd.to_datetime(date_str, format=fmt)
             except (ValueError, TypeError):

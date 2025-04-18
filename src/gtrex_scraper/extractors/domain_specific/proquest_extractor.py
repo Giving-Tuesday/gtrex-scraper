@@ -20,7 +20,24 @@ class ProQuestExtractor(BaseExtractor):
     Extracts metadata from ProQuest (search.proquest.com) article pages.
     ProQuest has specific HTML structure for article metadata which this extractor targets.
     """
-    
+    FIELD_MAP = {
+        "Title": "title",
+        "Author": "creators",
+        "Year": "date",
+        "Publication year": "date",
+        "Publisher": "publisher",
+        "ISBN": "ISBN",
+        "Source type": "itemType",
+        "Language of publication": "language",
+        "Copyright": "rights",
+        "DOI": "doi",
+    }
+    PATTERNS = {
+        "volume": re.compile(r"Vol\.\s*(\d+)"),
+        "issue": re.compile(r"Iss\.\s*(\d+)"),
+        "year": re.compile(r"\(?(\d{4})\)"),
+        "pages": re.compile(r":\s*(\d+)[–-](\d+)")
+    }
     def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
@@ -53,10 +70,11 @@ class ProQuestExtractor(BaseExtractor):
             return bool(header_div)
         except Exception:
             return False
-
+    
     def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
-        Extract metadata from ProQuest article pages.
+        Extract metadata from ProQuest article pages by trying both parsing methods
+        and combining the results, with preference for docview values on conflicts.
         
         Args:
             content: The BeautifulSoup object to extract metadata from
@@ -66,111 +84,173 @@ class ProQuestExtractor(BaseExtractor):
             Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
         """
         try:
-            # Use the BeautifulSoup object directly
             soup = content
+            extracted_metadata = {}
             
-            # Parse ProQuest metadata
-            extracted_metadata = self.parse_proquest(soup)
+            try:
+                openview_metadata = self.parse_proquest_openview(soup)
+                if openview_metadata:
+                    extracted_metadata.update(openview_metadata)
+            except Exception as e:
+                print(f"Error in parse_proquest_openview: {e}")
             
-            # Return the extracted metadata
+            try:
+                docview_metadata = self.parse_proquest_docview(soup)
+                if docview_metadata:
+                    if extracted_metadata.get("creators") is not None:
+                        docview_metadata.pop("creators", None)
+                    extracted_metadata.update(docview_metadata)
+            except Exception as e:
+                print(f"Error in parse_proquest_docview: {e}")
+                
+            if not extracted_metadata:
+                return None
+                
             return extracted_metadata
         except Exception as e:
-            # If extraction fails, return None
             url = metadata.get("url", "unknown")
             print(f"Error extracting metadata from search.proquest.com {url}: {e}")
             return None
-    
-    def parse_proquest(self, soup: BeautifulSoup) -> Dict[str, Any]:
+        
+    def parse_proquest_openview(self, soup: BeautifulSoup) -> Dict[str, Any]:
         """
         Parse metadata from ProQuest page structure.
-        
+
         Args:
             soup: The BeautifulSoup object to extract from
-            
+
         Returns:
             Dict[str, Any]: A dictionary containing metadata fields
         """
-        # Parse metadata from the ProQuest-style header block
         header_div = soup.find("div", class_="header_docview_page clearfix")
 
-        # Initialize values
-        title = None
-        authors = []
-        publicationTitle = None
-        volume = None
-        issue = None
-        date = None
-        start_page = None
-        end_page = None
+        result = {
+            "title": None,
+            "creators": [],
+            "abstractNote": None,
+            "publicationTitle": None,
+            "place": None,
+            "publisher": None,
+            "date": None,
+            "volume": None,
+            "issue": None,
+            "start_page": None,
+            "end_page": None,
+            "itemType": None
+        }
 
         # Title
-        title_tag = header_div.find("h1", class_="documentTitle") if header_div else None
-        title = title_tag.get_text(strip=True) if title_tag else None
+        if header_div:
+            title_tag = header_div.find("h1", class_="documentTitle")
+            if title_tag:
+                result["title"] = title_tag.get_text(strip=True)
 
         # Authors
         if header_div:
-            author_spans = header_div.find_all("span", class_="author-name")
-            for span in author_spans:
-                name = span.get_text(strip=True)
-                parts = name.split(",", 1)
-                last = parts[0].strip()
-                first = parts[1].strip() if len(parts) > 1 else ""
-                authors.append({
-                    "firstName": first,
-                    "lastName": last,
-                    "creatorType": "author"
-                })
+            author_span = header_div.find("span", class_="truncatedAuthor")
+            if author_span:
+                for name in author_span.get_text(strip=True).rstrip('.\u2009 ').split(';'):
+                    parts = name.split(",", 1)
+                    last = parts[0].strip()
+                    first = parts[1].strip() if len(parts) > 1 else ""
+                    result["creators"].append({
+                        "firstName": first,
+                        "lastName": last,
+                        "creatorType": "author"
+                    })
 
-        # Publication title
-        jnl_article = header_div.find("span", class_="jnlArticle") if header_div else None
-        pub_title_span = jnl_article.find("span", class_="pub-tooltip-trigger") if jnl_article else None
-        publicationTitle = pub_title_span.get_text(strip=True) if pub_title_span else None
-
-        # Volume, issue, year, pages
-        issue_info = jnl_article.get_text() if jnl_article else ""
-        volume_match = re.search(r"Vol\.\s*(\d+)", issue_info)
-        issue_match = re.search(r"Iss\.\s*(\d+)", issue_info)
-        year_match = re.search(r"\(?(\d{4})\)", issue_info)
-        pages_match = re.search(r":\s*(\d+)[–-](\d+)", issue_info)
-
-        volume = volume_match.group(1) if volume_match else None
-        issue = issue_match.group(1) if issue_match else None
-        
-        # Handle date conversion
-        if year_match:
-            try:
-                date = pd.to_datetime(year_match.group(1), errors="coerce")
-                # Convert pandas Timestamp to string if needed
-                if date is not None:
-                    date = date.strftime("%Y-%m-%d")
-            except:
-                date = year_match.group(1)  # Use the year string if conversion fails
-                
-        start_page = pages_match.group(1) if pages_match else None
-        end_page = pages_match.group(2) if pages_match else None
-        
-        # Try to extract abstract
-        abstract = None
+        # Abstract
         abstract_div = soup.find("div", class_="abstract") or soup.find("div", id="abstractArea")
         if abstract_div:
-            abstract = abstract_div.get_text(strip=True)
+            result["abstractNote"] = abstract_div.get_text(strip=True)
 
-        # Assemble metadata dict
-        proquest_entry = {
-            "title": title,
-            "creators": authors,
-            "publicationTitle": publicationTitle,
-            "volume": volume,
-            "issue": issue,
-            "date": date,
-            "start_page": start_page,
-            "end_page": end_page,
-            "language": "en",
-            "itemType": "journalArticle"
-        }
+        # Publication info block
+        authors_tag = soup.find("span", class_="scholUnivAuthors")
+        if not authors_tag:
+            return result
+
+        publication_info = authors_tag.next_sibling
+        if not publication_info:
+            return result
+
+        # Journal article with bold title and place
+        strongs = publication_info.find_all("strong")
+        if strongs:
+            texts = [s.get_text(strip=True).lstrip(";").strip() for s in strongs]
+            result["publicationTitle"] = texts[0]
+            result["place"]            = texts[1] if len(texts) > 1 else None
+
+            issue_info = publication_info.get_text()
+            vol_m = self.PATTERNS["volume"].search(issue_info)
+            iss_m = self.PATTERNS["issue"].search(issue_info)
+            yr_m  = self.PATTERNS["year"].search(issue_info)
+            pg_m  = self.PATTERNS["pages"].search(issue_info)
+
+            if vol_m:
+                result["volume"] = vol_m.group(1)
+            if iss_m:
+                result["issue"] = iss_m.group(1)
+            if yr_m:
+                try:
+                    d = pd.to_datetime(yr_m.group(0), errors="coerce")
+                    result["date"] = d.strftime("%Y-%m-%d") if not pd.isna(d) else yr_m.group(0)
+                except:
+                    result["date"] = yr_m.group(0)
+            if pg_m:
+                result["start_page"], result["end_page"] = pg_m.group(1), pg_m.group(2)
+
+            result["itemType"] = "Journal Article"
+            return result
+
+        # Dissertation or thesis
+        if "dissertpub" in publication_info.get("class", []):
+            segments = [
+                seg.strip().strip(".")
+                for seg in publication_info.string.split("\u2009")
+                if seg.strip()
+            ]
+            if len(segments) > 0:
+                result["publicationTitle"] = segments[0]
+                result["place"] = segments[0].split("(", 1)[-1].rstrip(")") if "(" in segments[0] else None
+            if len(segments) > 1:
+                result["publisher"] = segments[1]
+            if len(segments) > 2:
+                result["date"] = segments[2]
+            result["itemType"] = "Dissertation or Thesis"
+            return result
+
+        # Fallback
+        result["publicationTitle"] = publication_info.get_text(strip=True)
+        return result
+
+    
+    def parse_proquest_docview(self, soup: BeautifulSoup) -> Dict[str, Any]:
+        """
+        Parse metadata from ProQuest page structure.
+        Args:
+            soup: The BeautifulSoup object to extract from
+        Returns:
+            Dict[str, Any]: A dictionary containing metadata fields
+        """
+        citation_info = soup.find("div",class_='docViewFullCitation')
+        if citation_info:
+            info = {data.find_previous_sibling("div", class_="display_record_indexing_fieldname").get_text(strip=True): data.get_text(strip=True)
+                    for data in citation_info.find_all("div", class_="display_record_indexing_data")
+                    if data.find_previous_sibling("div", class_="display_record_indexing_fieldname")}
+        else:
+            info = {}
         
-        # Add abstract if found
-        if abstract:
-            proquest_entry["abstractNote"] = abstract
+        final_info = {new_key: info[old_key] for old_key, new_key in self.FIELD_MAP.items() if old_key in info}
 
-        return proquest_entry
+        if "Source type" in info:
+            final_info["thesisType"] = info["Source type"]
+
+        abstract = soup.find("div", class_='abstract')
+        if abstract:
+            final_info['abstractNote'] = abstract.get_text(strip=True)
+        else:
+            mstar_div = soup.find("div", id=re.compile('_field_MSTAR_'))
+            if mstar_div:
+                final_info['abstractNote'] = mstar_div.get_text(strip=True)
+
+        return final_info

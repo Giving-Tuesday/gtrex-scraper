@@ -75,11 +75,11 @@ class DeGruyterExtractor(BaseExtractor):
             if about_book_heading and about_book_heading.parent:
                 extracted_metadata["abstractNote"] = about_book_heading.parent.get_text(strip=True)
             
-            # Extract keywords from citation_keywords meta tag
-            keywords_meta = soup.find("meta", {'name': 'citation_keywords'})
-            if keywords_meta and 'content' in keywords_meta.attrs:
-                # Split by "; " as specified in the reference
-                extracted_metadata["tags"] = keywords_meta['content'].split('; ')
+            if keyword_div:= soup.find("div",class_='keywords'):
+                extracted_metadata['tags'] = [keyword.string for keyword in keyword_div.find_all("a")]
+                
+            if abstract_div := soup.find("div",class_='abstract'):
+                extracted_metadata['abstractNote'] =abstract_div.get_text(strip=True)
             
             return extracted_metadata
         except Exception as e:

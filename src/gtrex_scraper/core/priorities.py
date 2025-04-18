@@ -14,7 +14,7 @@ PRIORITY_OTHER_EXTRACTORS = 50 # Other general extractors
 
 # Priority levels for enrichers
 PRIORITY_OPENALEX = 60         # OpenAlex enricher
-PRIORITY_CROSSREF = 70         # CrossRef enricher (lowest priority)
+PRIORITY_CROSSREF = 70         # Crossref enricher (lowest priority)
 
 __all__ = [
     "PRIORITY_DOMAIN_SPECIFIC",

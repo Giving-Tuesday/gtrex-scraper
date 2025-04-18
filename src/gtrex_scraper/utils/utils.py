@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 from urllib.parse import urlparse
 
 import aiohttp
@@ -15,7 +15,7 @@ import openai
 import pandas as pd
 from dotenv import load_dotenv
 from Levenshtein import jaro, jaro_winkler, ratio
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 # Define project directory and documents directory
 PROJECT_DIR = Path(__file__).resolve().parent.parent.parent.parent
@@ -362,14 +362,9 @@ def difference_dataframe(dict1, dict2, output_key_difference=False, dict1name=No
 
 
 
-
-
-
-def match_schema_ai(data):
+async def match_schema_ai(input_data: Union[dict,str], model='o4-mini'):
     load_dotenv()
-    client = openai.OpenAI()
-    
-
+    client = openai.AsyncOpenAI()
     class SchemaMatchingKeys(BaseModel):
         title: Optional[str] = None
         link: Optional[str] = None
@@ -419,37 +414,64 @@ def match_schema_ai(data):
         ISBN_print: Optional[str] = None
         ISBN_electronic: Optional[str] = None
 
+    if isinstance(input_data, dict):
+        input_mode = "json"
+        content = json.dumps(input_data)
+        system_content = (
+            "You are an expert in metadata schema matching. "
+            "You will be given a structured dataset as a JSON object. "
+            "Your job is to identify, for each field in the target schema, the key path "
+            "in the input data where the corresponding value can be found. "
+            "Return these key paths using dot notation for nested fields. "
+            "If a field is not found, return null. "
+            "Do not extract values—only the keys that would lead to those values."
+        )
+    elif isinstance(input_data, str):
+        input_mode = "html"
+        content = input_data
+        system_content = (
+            "You are an expert in HTML parsing and schema matching. "
+            "You will be given raw HTML content. "
+            "Your task is to generate the Python code (using BeautifulSoup syntax) "
+            "that would extract the correct value for each field in the schema provided. "
+            "Use BeautifulSoup commands like soup.find(), soup.find_all(), soup.select_one(), etc. "
+            "Return the **Python code string** that would retrieve the value (not the value itself). "
+            "If the field is not found in the HTML, return null. "
+            "Assume that the BeautifulSoup object is already created and available as `soup`."
+        )
+    else:
+        raise ValueError("Input must be either a dict (JSON) or a str (HTML).")
 
-    class MatchedSchema(BaseModel):
-        matched_schema: SchemaMatchingKeys
-
-
-    messages=[
-        {
-            "role": "system",
-            "content": (
-                "You are an expert in metadata schema matching. You will be given a structured dataset "
-                "as a JSON object. Your job is to identify, for each field in the target schema, the key path "
-                "in the input data where the corresponding value can be found. "
-                "Return these key paths using dot notation for nested fields. If a field is not found, return null. "
-                "Do not extract values—only the keys that would lead to those values."
-            )
-        },
-        {
-            "role": "user",
-            "content": json.dumps(data)
-        }
+    messages = [
+        {"role": "system", "content": system_content},
+        {"role": "user", "content": content}
     ]
 
-
-    completion = client.beta.chat.completions.parse(
-        model="o4-mini",
-        messages=messages,
-        response_format=MatchedSchema,
+    field_names = SchemaMatchingKeys.model_fields.keys()
+    schema_json = {
+        "type": "object",
+        "properties": {name: {"type": ["string", "null"]} for name in field_names},
+        "required": list(field_names),
+        "additionalProperties": False,
+    }
+    response = await client.responses.create(
+        model=model,
+        input=messages,
+        text={
+            "format": {
+                "type": "json_schema",
+                "name": "matched_schema",
+                "schema": schema_json,
+                "strict": True
+            }
+        },
     )
-
-    return completion.choices[0].message.parsed.matched_schema
-
+    try:
+        SchemaMatchingKeys.model_validate(json.loads(response.output_text))
+        return json.loads(response.output_text)
+    except ValidationError as e:
+        print(f"Validation error: {e}")
+        raise
 
 
 async def classify_row(client, row, model='o4-mini'):

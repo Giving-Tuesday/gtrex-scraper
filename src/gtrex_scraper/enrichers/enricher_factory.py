@@ -10,10 +10,10 @@ from typing import Any, Dict, List
 from .base_enricher import BaseEnricher
 
 try:
-    from .crossref_enricher import CrossRefEnricher
-    from .jstor_enricher import JstorEnricher
+    from .crossref_enricher import CrossrefEnricher
+    from .jstor_enricher import JSTOREnricher
     from .openalex_enricher import OpenAlexEnricher
-    from .ssrn_enricher import SsrnEnricher
+    from .ssrn_enricher import SSRNEnricher
 except ImportError as e:
     import logging
     logging.warning(f"Could not import one or more enrichers: {e}")
@@ -34,12 +34,12 @@ class EnricherFactory:
         Register the standard enrichers that are always available.
         """
         # Register JSTOR and SSRN first (highest priority among enrichers)
-        self.register_enricher(JstorEnricher())
-        self.register_enricher(SsrnEnricher())
+        self.register_enricher(JSTOREnricher())
+        self.register_enricher(SSRNEnricher())
         
         # Register other enrichers
         self.register_enricher(OpenAlexEnricher())
-        self.register_enricher(CrossRefEnricher())  # Lowest priority        
+        self.register_enricher(CrossrefEnricher())  # Lowest priority        
 
         
     def register_enricher(self, enricher: BaseEnricher) -> None:

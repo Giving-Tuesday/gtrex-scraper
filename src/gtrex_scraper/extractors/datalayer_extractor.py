@@ -19,6 +19,7 @@ class DataLayerExtractor(BaseExtractor):
     Extracts metadata from window.dataLayer script tags in HTML content.
     Particularly useful for sites that use Google Tag Manager and embed structured metadata.
     """
+    DATALAYER_PATTERN = re.compile("window.dataLayer")
     
     def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
@@ -40,7 +41,7 @@ class DataLayerExtractor(BaseExtractor):
             soup = content
                 
             # Check if there's a script tag with window.dataLayer in the content
-            script = soup.find("script", string=re.compile("window.dataLayer"))
+            script = soup.find("script", string=self.DATALAYER_PATTERN)
             if script:
                 try:
                     data = json.loads(find_largest_json_dict((script.decode_contents())))
@@ -67,7 +68,7 @@ class DataLayerExtractor(BaseExtractor):
             soup = content
                 
             # Find the script tag with window.dataLayer
-            script = soup.find("script", string=re.compile("window.dataLayer"))
+            script = soup.find("script", string=self.DATALAYER_PATTERN)
             
             if not script:
                 return None
@@ -137,11 +138,10 @@ class DataLayerExtractor(BaseExtractor):
                     metadata['ISSN_print'] = serial['pissn']
         
         # Fallback for DOI if not found in content.chapter.doi
-        if 'doi' not in metadata:
-            if 'doi' in data:
-                metadata['doi'] = data['doi']
-            elif 'DOI' in data:
-                metadata['doi'] = data['DOI']
+        raw_doi = data.get('doi') or data.get('DOI')
+        if raw_doi:
+            metadata.setdefault('doi', re.sub(r'^(10\.\d+)-', r'\1/', raw_doi))
+
         
         # Extract publisher from imprint
         if 'imprint' in data:

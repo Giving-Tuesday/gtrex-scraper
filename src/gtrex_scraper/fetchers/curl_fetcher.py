@@ -17,6 +17,17 @@ from .base_fetcher import BaseFetcher
 logger = setup_logger(name=__name__)
 
 class CurlFetcher(BaseFetcher):
+    HEADERS = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "sec-ch-ua": '" Not A;Brand";v="99", "Chromium";v="103", "Google Chrome";v="103"',
+        "sec-ch-ua-platform": '"macOS"',
+        "Upgrade-Insecure-Requests": "1",
+        "Connection": "keep-alive",
+        "Cache-Control": "max-age=0",
+    }
+    
     def can_fetch(self, article_info) -> bool:
         """
         Decide which URLs or domains we want to handle with curl_cffi. We'll expand
@@ -70,25 +81,13 @@ class CurlFetcher(BaseFetcher):
             str: The fetched content as text, or empty string on failure
         """
         try:
-            # Browser impersonation headers
-            headers = {
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.9",
-                "sec-ch-ua": '" Not A;Brand";v="99", "Chromium";v="103", "Google Chrome";v="103"',
-                "sec-ch-ua-platform": '"macOS"',
-                "Upgrade-Insecure-Requests": "1",
-                "Connection": "keep-alive",
-                "Cache-Control": "max-age=0",
-            }
-            
             # We need to run curl requests in a thread pool to avoid blocking
             loop = asyncio.get_event_loop()
             response = await loop.run_in_executor(
                 None,
                 lambda: curl_requests.get(
                     url,
-                    headers=headers,
+                    headers=self.HEADERS,
                     allow_redirects=True,
                     impersonate="firefox133",
                     timeout=30

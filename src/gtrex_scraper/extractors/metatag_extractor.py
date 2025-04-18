@@ -16,33 +16,8 @@ class MetatagExtractor(BaseExtractor):
     """
     Implements extraction logic for HTML meta tags with priority-based field mapping.
     """
-    @staticmethod
-    def get_undefined_meta_tags(soup: BeautifulSoup) -> set:
-        """
-        Find meta tags in the soup that are not defined in the tag_map.
-        
-        Args:
-            soup: BeautifulSoup object containing HTML
-            
-        Returns:
-            set: Set of undefined meta tag names
-        """
-        prefixes = ("dc.", "dcterms.", "citation_", "og:", "eprints.", "prism.", "bepress_")
-        
-        # Convert all defined tags to lowercase
-        defined_tags = set(tag.lower() for tags_list in MetatagExtractor.tag_map.values() for tag in tags_list)
-
-        # Convert all meta tag names to lowercase
-        meta_tags_in_soup = {
-            tag["name"].lower() for tag in soup.find_all("meta") 
-            if tag.has_attr("name") and tag["name"].startswith(prefixes)
-        }
-
-        undefined_tags = meta_tags_in_soup - defined_tags
-        return undefined_tags
-    
     # Mapping of metadata fields to their corresponding meta tag names
-    tag_map = {
+    TAG_MAP = {
         "title": ["citation_title", "dc.title", "dcterms.title", "bepress_citation_title", "eprints.title", "og:title"],
         "creators": ["citation_author", "citation_authors", "dc.creator", "dcterms.creator", "eprints.creators_name", "bepress_citation_author"],
         "abstractNote": ["citation_abstract", "dcterms.abstract", "dcterms.description", "dc.description", "eprints.abstract", "og:description", "description"],
@@ -63,6 +38,31 @@ class MetatagExtractor(BaseExtractor):
         "url": ["citation_public_url", "citation_fulltext_html_url", "citation_abstract_html_url", "prism.url", "bepress_citation_abstract_html_url", "eprints.official_url", "og:url"],
         "pdf_url": ["citation_pdf_url", "citation_pdf_url", "citation_abstract_pdf_url", "bepress_citation_pdf_url"],
     }
+    
+    @staticmethod
+    def get_undefined_meta_tags(soup: BeautifulSoup) -> set:
+        """
+        Find meta tags in the soup that are not defined in the tag_map.
+        
+        Args:
+            soup: BeautifulSoup object containing HTML
+            
+        Returns:
+            set: Set of undefined meta tag names
+        """
+        prefixes = ("dc.", "dcterms.", "citation_", "og:", "eprints.", "prism.", "bepress_")
+        
+        # Convert all defined tags to lowercase
+        defined_tags = set(tag.lower() for tags_list in MetatagExtractor.TAG_MAP.values() for tag in tags_list)
+
+        # Convert all meta tag names to lowercase
+        meta_tags_in_soup = {
+            tag["name"].lower() for tag in soup.find_all("meta") 
+            if tag.has_attr("name") and tag["name"].startswith(prefixes)
+        }
+
+        undefined_tags = meta_tags_in_soup - defined_tags
+        return undefined_tags
     
     def __init__(self, collect_all: bool = False):
         """
@@ -156,7 +156,7 @@ class MetatagExtractor(BaseExtractor):
                 content_lookup[attr_name.lower()].append(tag["content"].strip())
         
         # Process each field in the tag map
-        for field, names in self.tag_map.items():
+        for field, names in self.TAG_MAP.items():
             non_og_values = []  # To store non-og tag values
             og_values = []      # To store og tag values
             found_non_og = False
@@ -259,8 +259,10 @@ class MetatagExtractor(BaseExtractor):
             processed_values.extend([self._normalize_date(val) for val in values])
         
         elif field == "doi":
-            processed_values.extend([val.replace("doi:", "") if val.startswith("doi:") else val for val in values])
-        
+            processed_values.extend([
+            val.replace("doi:", "").replace("_", "/") if val.startswith("doi:") else val.replace("_", "/")
+            for val in values
+            ])
         else:
             # For other fields, add all values
             processed_values.extend(values)

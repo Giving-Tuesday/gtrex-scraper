@@ -10,7 +10,7 @@ GTRex Scraper is a powerful tool designed to search for academic articles, extra
 
 - Search for academic articles using Google Scholar
 - Extract metadata from various sources (HTML, JSON-LD, domain-specific extractors)
-- Enrich metadata with external APIs (CrossRef, OpenAlex, JSTOR, SSRN)
+- Enrich metadata with external APIs (Crossref, OpenAlex, JSTOR, SSRN)
 - Handle CAPTCHAs and JavaScript-heavy websites
 - Priority-based metadata merging for optimal data quality
 - Backward compatibility with previous version
@@ -40,7 +40,7 @@ The package has been refactored from a flat structure to a modular, component-ba
   - Domain-specific Extractors: Specialized for specific websites
 
 - **Enrichers**: Enhance metadata with external APIs
-  - CrossRef Enricher: Academic citation metadata
+  - Crossref Enricher: Academic citation metadata
   - OpenAlex Enricher: Open access academic data
   - JSTOR Enricher: Journal articles metadata
   - SSRN Enricher: Social Science Research Network data
@@ -234,7 +234,7 @@ src/gtrex_scraper/
 │   └── priorities.py           # Metadata source priorities
 ├── enrichers/               # Metadata enrichers
 │   ├── base_enricher.py     # Base class for enrichers
-│   ├── crossref_enricher.py # CrossRef API enricher
+│   ├── crossref_enricher.py # Crossref API enricher
 │   ├── openalex_enricher.py # OpenAlex API enricher
 │   ├── jstor_enricher.py    # JSTOR enricher
 │   └── ssrn_enricher.py     # SSRN enricher

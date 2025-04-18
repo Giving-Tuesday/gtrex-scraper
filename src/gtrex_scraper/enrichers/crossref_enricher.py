@@ -1,7 +1,7 @@
 """
 crossref_enricher.py
 
-Enriches metadata using the CrossRef API, which provides comprehensive
+Enriches metadata using the Crossref API, which provides comprehensive
 academic citation metadata.
 """
 
@@ -16,9 +16,9 @@ from gtrex_scraper.utils.utils import has_value, is_empty_or_nan
 from .base_enricher import BaseEnricher
 
 
-class CrossRefEnricher(BaseEnricher):
+class CrossrefEnricher(BaseEnricher):
     """
-    Enriches metadata from the CrossRef API, which provides detailed
+    Enriches metadata from the Crossref API, which provides detailed
     information about academic publications based on DOIs.
     """
 
@@ -37,10 +37,10 @@ class CrossRefEnricher(BaseEnricher):
 
     def __init__(self):
         """
-        Initialize the CrossRef enricher.
+        Initialize the Crossref enricher.
         """
         self.base_url = "https://api.crossref.org/works"
-        self.headers = {
+        self.HEADERS = {
             "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
         }
         self.enrichment_stats = {"total_enriched": 0, "fields_enriched": {}}
@@ -48,7 +48,7 @@ class CrossRefEnricher(BaseEnricher):
     def can_enrich(self, metadata: Dict[str, Any]) -> bool:
         """
         Determines if this enricher can enrich the given metadata.
-        CrossRef enrichment requires a DOI.
+        Crossref enrichment requires a DOI.
 
         Args:
             metadata: The metadata to check
@@ -60,7 +60,7 @@ class CrossRefEnricher(BaseEnricher):
 
     async def enrich(self, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
-        Enrich metadata using the CrossRef API.
+        Enrich metadata using the Crossref API.
 
         Args:
             metadata: The metadata to enrich
@@ -73,33 +73,33 @@ class CrossRefEnricher(BaseEnricher):
             if not dois:
                 return None
 
-            # Fetch data from CrossRef API
+            # Fetch data from Crossref API
             crossref_data = await self._fetch_crossref_data(dois)
             if not crossref_data:
                 return None
 
-            # Transform CrossRef data to standard format
+            # Transform Crossref data to standard format
             crossref_metadata = self._transform_crossref_to_metadata(crossref_data[0])
 
             # Track statistics - compare with original metadata directly
             self._update_stats(metadata, crossref_metadata)
 
-            # Return just the CrossRef metadata without internal merging
+            # Return just the Crossref metadata without internal merging
             # Let the EnrichmentPipeline handle priority-based merging
             return crossref_metadata
         except Exception as e:
-            print(f"Error enriching metadata with CrossRef: {e}")
+            print(f"Error enriching metadata with Crossref: {e}")
             return None
 
     async def _fetch_crossref_data(self, dois: List[str]) -> List[Dict[str, Any]]:
         """
-        Fetch data from CrossRef API for the given DOIs.
+        Fetch data from Crossref API for the given DOIs.
 
         Args:
             dois: List of DOIs to fetch data for
 
         Returns:
-            List[Dict[str, Any]]: List of CrossRef data objects
+            List[Dict[str, Any]]: List of Crossref data objects
         """
         if not dois:
             return []
@@ -120,7 +120,7 @@ class CrossRefEnricher(BaseEnricher):
 
                             # Make the request
                             async with session.get(
-                                url, headers=self.headers
+                                url, headers=self.HEADERS
                             ) as response:
                                 if response.status == 429:
                                     # If rate limited, wait and retry
@@ -129,7 +129,7 @@ class CrossRefEnricher(BaseEnricher):
                                     )
                                     delay = max(base_delay * (2**retries), retry_after)
                                     print(
-                                        f"Rate limited by CrossRef. Retrying after {delay} seconds..."
+                                        f"Rate limited by Crossref. Retrying after {delay} seconds..."
                                     )
                                     await asyncio.sleep(delay)
                                     retries += 1
@@ -140,18 +140,18 @@ class CrossRefEnricher(BaseEnricher):
                                     data = await response.json()
                                     return data["message"]["items"]
 
-                                print(f"CrossRef API error: {response.status}")
+                                print(f"Crossref API error: {response.status}")
                                 return []
 
                     except Exception as e:
                         delay = base_delay * (2**retries)
                         print(
-                            f"Error fetching from CrossRef: {str(e)}. Retrying after {delay} seconds..."
+                            f"Error fetching from Crossref: {str(e)}. Retrying after {delay} seconds..."
                         )
                         await asyncio.sleep(delay)
                         retries += 1
 
-                print(f"Failed to fetch from CrossRef after {max_retries} retries")
+                print(f"Failed to fetch from Crossref after {max_retries} retries")
                 return []
 
             # Process DOIs with delays between batches
@@ -178,17 +178,17 @@ class CrossRefEnricher(BaseEnricher):
         self, crossref_data: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
-        Transform CrossRef data to standard metadata format.
+        Transform Crossref data to standard metadata format.
 
         Args:
-            crossref_data: The CrossRef data
+            crossref_data: The Crossref data
 
         Returns:
             Dict[str, Any]: A dictionary containing transformed metadata fields
         """
         metadata = {}
 
-        # Map CrossRef types to standard item types
+        # Map Crossref types to standard item types
         type_crossref_to_itemType = {
             "book-section": "bookSection",
             "monograph": "book",
@@ -335,14 +335,14 @@ class CrossRefEnricher(BaseEnricher):
 
         Args:
             base_metadata: The existing metadata dictionary
-            new_metadata: New metadata from CrossRef
+            new_metadata: New metadata from Crossref
 
         Returns:
             Dict[str, Any]: The merged metadata dictionary
         """
         merged = dict(base_metadata)  # Make a copy
 
-        # Define which fields to prefer from CrossRef vs. the base metadata
+        # Define which fields to prefer from Crossref vs. the base metadata
         preferred_from_crossref = {
             "date": True,
             "ISSN": True,
@@ -359,7 +359,7 @@ class CrossRefEnricher(BaseEnricher):
             if is_empty_or_nan(value):
                 continue
 
-            # Prefer CrossRef data for certain fields or if the base metadata field is empty
+            # Prefer Crossref data for certain fields or if the base metadata field is empty
             if (
                 key not in merged
                 or is_empty_or_nan(merged[key])

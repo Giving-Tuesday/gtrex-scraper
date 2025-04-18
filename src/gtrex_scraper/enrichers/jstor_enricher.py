@@ -17,7 +17,7 @@ from gtrex_scraper.utils.utils import is_empty_or_nan
 from .base_enricher import BaseEnricher
 
 
-class JstorEnricher(BaseEnricher):
+class JSTOREnricher(BaseEnricher):
     """
     Enriches metadata for JSTOR articles by extracting information
     from the JSTOR access-delivery-service API.
@@ -27,7 +27,7 @@ class JstorEnricher(BaseEnricher):
         """
         Initialize the JSTOR enricher.
         """
-        self.headers = {
+        self.HEADERS = {
             'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
         }
         self.enrichment_stats = {
@@ -148,7 +148,7 @@ class JstorEnricher(BaseEnricher):
             Response object or None
         """
         try:
-            return curl_requests.get(url, headers=self.headers)
+            return curl_requests.get(url, headers=self.HEADERS)
         except Exception as e:
             print(f"Error making curl request to {url}: {e}")
             return None

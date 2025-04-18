@@ -2,7 +2,7 @@ Ways of obtaining metadata:
 - Google Scholar information
 - [Zotero translation server](https://github.com/zotero/translation-server)
 - API calls to:
-  - scholarly metadata platforms ([CrossRef](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) and [OpenAlex](https://docs.openalex.org/how-to-use-the-api/api-overview))
+  - scholarly metadata platforms ([Crossref](https://www.crossref.org/documentation/retrieve-metadata/rest-api/) and [OpenAlex](https://docs.openalex.org/how-to-use-the-api/api-overview))
   - journal speciic APIs ([JSTOR](https://labs.jstor.org/developers/) and [SSRN](https://www.ssrn.com/index.cfm/en/))
 - HTML meta tags using [known tags from metadata standards](https://div.div1.com.au/div-thoughts/div-commentaries/66-div-commentary-metadata#_HTML-meta-tags) including:
   - [Dublin Core](https://www.dublincore.org/specifications/dublin-core/dcmi-terms/) (`dc.` and `dcterms.`)

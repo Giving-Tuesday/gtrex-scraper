@@ -2,13 +2,13 @@
 EnrichmentPipeline
 
 Manages a sequence of enrichers that add or update metadata fields
-by querying external APIs or services (e.g., CrossRef, OpenAlex, SSRN, JSTOR).
+by querying external APIs or services (e.g., Crossref, OpenAlex, SSRN, JSTOR).
 """
 from ..core.priorities import *
-from ..enrichers.crossref_enricher import CrossRefEnricher
-from ..enrichers.jstor_enricher import JstorEnricher
+from ..enrichers.crossref_enricher import CrossrefEnricher
+from ..enrichers.jstor_enricher import JSTOREnricher
 from ..enrichers.openalex_enricher import OpenAlexEnricher
-from ..enrichers.ssrn_enricher import SsrnEnricher
+from ..enrichers.ssrn_enricher import SSRNEnricher
 from ..utils.utils import is_empty_or_nan
 
 
@@ -101,13 +101,13 @@ class EnrichmentPipeline:
             int: Priority level (lower number = higher priority)
         """
         # Special case for JSTOR and SSRN enrichers (treated as domain-specific)
-        if isinstance(enricher, JstorEnricher) or isinstance(enricher, SsrnEnricher):
+        if isinstance(enricher, JSTOREnricher) or isinstance(enricher, SSRNEnricher):
             return PRIORITY_JSTOR_SSRN
         
         # Check specific enricher types
         if isinstance(enricher, OpenAlexEnricher):
             return PRIORITY_OPENALEX
-        elif isinstance(enricher, CrossRefEnricher):
+        elif isinstance(enricher, CrossrefEnricher):
             return PRIORITY_CROSSREF
         
         # Default for other enrichers

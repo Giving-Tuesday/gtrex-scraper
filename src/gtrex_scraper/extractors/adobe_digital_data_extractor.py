@@ -18,6 +18,17 @@ class AdobeDigitalDataExtractor(BaseExtractor):
     Extracts metadata from Adobe Digital Data script tags in HTML content.
     Particularly useful for sites that use Adobe Analytics and embed structured metadata.
     """
+    TYPE_MAP = {
+        'article': 'journalArticle',
+        'journal': 'journalArticle',
+        'book': 'book',
+        'chapter': 'bookSection',
+        'conference': 'conferencePaper',
+        'thesis': 'thesis',
+        'report': 'report',
+        'dataset': 'dataset'
+    }
+
     
     def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
@@ -129,17 +140,7 @@ class AdobeDigitalDataExtractor(BaseExtractor):
         # If no itemType is found, fall back to the mapping
         if not metadata['itemType']:
             item_type = item.get('type', '').lower()
-            type_mapping = {
-                'article': 'journalArticle',
-                'journal': 'journalArticle',
-                'book': 'book',
-                'chapter': 'bookSection',
-                'conference': 'conferencePaper',
-                'thesis': 'thesis',
-                'report': 'report',
-                'dataset': 'dataset'
-            }
-            metadata['itemType'] = type_mapping.get(item_type, 'journalArticle')  # Default to journalArticle
+            metadata['itemType'] = self.TYPE_MAP.get(item_type, 'journalArticle')  # Default to journalArticle
             
         # Extract ISSN electronic
         metadata['ISSN_electronic'] = series.get('eissn')

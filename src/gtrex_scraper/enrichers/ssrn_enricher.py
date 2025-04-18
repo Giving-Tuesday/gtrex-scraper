@@ -17,7 +17,7 @@ from ..utils.utils import is_empty_or_nan
 from .base_enricher import BaseEnricher
 
 
-class SsrnEnricher(BaseEnricher):
+class SSRNEnricher(BaseEnricher):
     """
     Enriches metadata for SSRN papers by extracting information
     from the SSRN API.
@@ -27,7 +27,7 @@ class SsrnEnricher(BaseEnricher):
         """
         Initialize the SSRN enricher.
         """
-        self.headers = {
+        self.HEADERS = {
             'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
         }
         self.enrichment_stats = {
@@ -150,7 +150,7 @@ class SsrnEnricher(BaseEnricher):
             Response object or None
         """
         try:
-            return curl_requests.get(url, headers=self.headers)
+            return curl_requests.get(url, headers=self.HEADERS)
         except Exception as e:
             print(f"Error making curl request to {url}: {e}")
             return None

@@ -19,16 +19,16 @@ class OpenAIParser:
     for modularity and future development.
     """
     
-    def __init__(self, client=None, author_citation_id_pat=None):
+    def __init__(self, client=None, AUTHOR_CITATION_ID_PAT=None):
         """
         Initialize the OpenAI parser.
         
         Args:
             client: An initialized OpenAI AsyncClient
-            author_citation_id_pat: Regular expression pattern for extracting author citation IDs
+            AUTHOR_CITATION_ID_PAT: Regular expression pattern for extracting author citation IDs
         """
         self.client = client
-        self.author_citation_id_pat = author_citation_id_pat
+        self.AUTHOR_CITATION_ID_PAT = AUTHOR_CITATION_ID_PAT
     
     async def parse_results(
         self, 
@@ -73,9 +73,9 @@ class OpenAIParser:
         
         # Extract author citation IDs
         author_info = []
-        if author_div and self.author_citation_id_pat:
+        if author_div and self.AUTHOR_CITATION_ID_PAT:
             for author_tag in author_div.find_all("a", href=True):
-                if match := self.author_citation_id_pat.search(author_tag['href']):
+                if match := self.AUTHOR_CITATION_ID_PAT.search(author_tag['href']):
                     author_info.append({
                         'name': author_tag.text,
                         'citation_id': match.group(1)

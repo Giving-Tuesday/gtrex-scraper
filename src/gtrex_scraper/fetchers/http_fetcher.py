@@ -10,6 +10,15 @@ from .base_fetcher import BaseFetcher
 
 
 class HttpFetcher(BaseFetcher):
+    HEADERS = {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.5",
+        "Connection": "keep-alive",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    
+
     def can_fetch(self, article_info) -> bool:
         """
         By default, we can attempt to fetch most URLs with HTTP, so
@@ -31,16 +40,8 @@ class HttpFetcher(BaseFetcher):
             str: The fetched content as text, or empty string on failure
         """
         try:
-            headers = {
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.5",
-                "Connection": "keep-alive",
-                "Upgrade-Insecure-Requests": "1",
-            }
-            
             async with aiohttp.ClientSession() as session:
-                async with session.get(url, headers=headers, timeout=30) as resp:
+                async with session.get(url, headers=self.HEADERS, timeout=30) as resp:
                     if resp.status == 200:
                         content = await resp.text()
                         if content and len(content) > 500:  # Basic check for meaningful content
