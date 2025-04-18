@@ -41,7 +41,7 @@ class ProQuestExtractor(BaseExtractor):
         url = metadata.get("url", "")
         domain = metadata.get("domain", "")
         
-        if "search.proquest.com" not in domain.lower() and "search.proquest.com" not in url.lower():
+        if "proquest.com" not in domain.lower() and "proquest.com" not in url.lower():
             return False
             
         try:

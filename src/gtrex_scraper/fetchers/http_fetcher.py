@@ -43,7 +43,7 @@ class HttpFetcher(BaseFetcher):
                 async with session.get(url, headers=headers, timeout=30) as resp:
                     if resp.status == 200:
                         content = await resp.text()
-                        if content and len(content) > 100:  # Basic check for meaningful content
+                        if content and len(content) > 500:  # Basic check for meaningful content
                             return content
                         else:
                             from ..utils.logging_setup import setup_logger

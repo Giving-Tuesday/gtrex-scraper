@@ -7,8 +7,8 @@ Lower numbers indicate higher priority.
 PRIORITY_DOMAIN_SPECIFIC = 10  # Domain-specific extractors have highest priority
 PRIORITY_JSTOR_SSRN = 20       # JSTOR and SSRN enrichers (treated as domain-specific)
 PRIORITY_ZOTERO = 30           # Zotero extractor (highest among general extractors)
-PRIORITY_METATAG = 40          # Metatag extractor (second highest among general)
-PRIORITY_JSONLD = 45           # JSON-LD extractor
+PRIORITY_JSONLD = 40          # JSON-LD extractor (second highest among general)
+PRIORITY_METATAG = 45          # Metatag extractor 
 PRIORITY_ADOBE = 48            # Adobe Digital Data extractor
 PRIORITY_OTHER_EXTRACTORS = 50 # Other general extractors
 
@@ -20,8 +20,8 @@ __all__ = [
     "PRIORITY_DOMAIN_SPECIFIC",
     "PRIORITY_JSTOR_SSRN",
     "PRIORITY_ZOTERO",
-    "PRIORITY_METATAG",
     "PRIORITY_JSONLD",
+    "PRIORITY_METATAG",
     "PRIORITY_ADOBE",
     "PRIORITY_OTHER_EXTRACTORS",
     "PRIORITY_OPENALEX",

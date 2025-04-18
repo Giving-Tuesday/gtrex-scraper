@@ -97,7 +97,7 @@ class CurlFetcher(BaseFetcher):
             
             if response.status_code == 200:
                 content = response.text
-                if content and len(content) > 100:  # Basic check for meaningful content
+                if content and len(content) > 500:  # Basic check for meaningful content
                     logger.info(f"CurlFetcher successfully fetched {url} ({len(content)} bytes)")
                     return content
                 else:

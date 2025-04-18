@@ -137,7 +137,7 @@ class JsonLdExtractor(BaseExtractor):
                 
                 # Try to get ISSN
                 if 'issn' in is_part_of:
-                    metadata['issn'] = is_part_of['issn'][0] if isinstance(is_part_of['issn'], list) else is_part_of['issn']
+                    metadata['ISSN'] = is_part_of['issn'][0] if isinstance(is_part_of['issn'], list) else is_part_of['issn']
         
         # Extract page info
         metadata['start_page'] = data.get('pageStart')

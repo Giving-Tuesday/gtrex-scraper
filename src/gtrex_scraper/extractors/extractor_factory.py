@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 
 from .adobe_digital_data_extractor import AdobeDigitalDataExtractor
 from .base_extractor import BaseExtractor
+from .datalayer_extractor import DataLayerExtractor
 from .domain_specific import (
     AOMJournalsExtractor,
     BristolUniversityPressExtractor,
@@ -58,7 +59,6 @@ class ExtractorFactory:
         self.register_domain_extractor("link.springer.com", SpringerExtractor())
         self.register_domain_extractor("onlinelibrary.wiley.com", WileyExtractor())
         self.register_domain_extractor("frontiersin.org", FrontiersExtractor())
-        self.register_domain_extractor("journal.frontiersin.org", FrontiersExtractor())
         self.register_domain_extractor("dx.plos.org", PlosExtractor())
         self.register_domain_extractor("journals.sagepub.com", SageExtractor())
         self.register_domain_extractor("researchgate.net", ResearchGateExtractor())
@@ -80,6 +80,7 @@ class ExtractorFactory:
         self.register_extractor(ZoteroExtractor())  # Highest priority general extractor
         self.register_extractor(MetatagExtractor(collect_all=True))  # Second highest
         self.register_extractor(JsonLdExtractor())
+        self.register_extractor(DataLayerExtractor())
         self.register_extractor(AdobeDigitalDataExtractor())
     def register_extractor(self, extractor: BaseExtractor) -> None:
         """

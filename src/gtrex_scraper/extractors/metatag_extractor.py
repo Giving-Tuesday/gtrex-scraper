@@ -3,12 +3,11 @@ Extracts metadata from HTML meta tags using a standardized mapping.
 """
 
 import html
-import re
 from collections import defaultdict
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from bs4 import BeautifulSoup
+import pandas as pd
 
 from .base_extractor import BaseExtractor
 
@@ -218,7 +217,7 @@ class MetatagExtractor(BaseExtractor):
             if field_values:
                 if field == "creators":
                     # Parse author names into structured format
-                    metadata[field] = [self._parse_author(author) for author in field_values]
+                    metadata[field] = list({tuple(c.items()): c for c in [self._parse_author(author) for author in field_values]}.values())
                 elif len(set(field_values)) == 1 and field not in ["creators", "tags"]:
                     # For single values (except lists), store as scalar
                     metadata[field] = field_values[0]
@@ -259,6 +258,9 @@ class MetatagExtractor(BaseExtractor):
             # Normalize date format
             processed_values.extend([self._normalize_date(val) for val in values])
         
+        elif field == "doi":
+            processed_values.extend([val.replace("doi:", "") if val.startswith("doi:") else val for val in values])
+        
         else:
             # For other fields, add all values
             processed_values.extend(values)
@@ -295,62 +297,9 @@ class MetatagExtractor(BaseExtractor):
         return author_info
     
     def _normalize_date(self, date_str: str) -> str:
-        """
-        Normalize date string to ISO 8601 format (YYYY-MM-DD).
-        
-        Args:
-            date_str: Date string to normalize
-            
-        Returns:
-            str: Normalized date string or original string if parsing fails
-        """
-        # Handle special case for YYYY/00/00 pattern
-        if isinstance(date_str, str):
-            year_month_day_zeros = re.match(r'(\d{4})/(\d{2})/(\d{2})', date_str)
-            if year_month_day_zeros:
-                year, month, day = year_month_day_zeros.groups()
-                
-                # If both month and day are 00, make it January 1 of that year
-                if month == '00' and day == '00':
-                    return f"{year}-01-01"
-                
-                # If only day is 00, make it the first of the given month and year
-                elif day == '00' and month != '00':
-                    return f"{year}-{month}-01"
-        
-        # Try common date formats
-        date_formats = [
-            '%Y-%m-%d',           # 2023-04-25
-            '%Y/%m/%d',           # 2023/04/25
-            '%d-%m-%Y',           # 25-04-2023
-            '%d/%m/%Y',           # 25/04/2023
-            '%B %d, %Y',          # April 25, 2023
-            '%d %B %Y',           # 25 April 2023
-            '%Y',                 # 2023 (year only)
-            '%b %d, %Y',          # Apr 25, 2023
-            '%d %b %Y',           # 25 Apr 2023
-            '%Y-%m',              # 2023-04 (year-month)
-        ]
-        
-        # Check if it's already in ISO format
-        if re.match(r'^\d{4}-\d{2}-\d{2}$', date_str):
+        ts = pd.to_datetime(date_str, errors="coerce", format="mixed", utc=True)
+        iso = ts.strftime("%Y-%m-%d") if pd.notna(ts) else None
+        if iso:
+            return iso
+        else:
             return date_str
-        
-        for fmt in date_formats:
-            try:
-                parsed_date = datetime.strptime(date_str, fmt)
-                # Return in ISO format
-                if '%Y' in fmt and '%m' not in fmt:
-                    # Year only
-                    return parsed_date.strftime('%Y')
-                elif '%Y' in fmt and '%m' in fmt and '%d' not in fmt:
-                    # Year and month only
-                    return parsed_date.strftime('%Y-%m')
-                else:
-                    # Full date
-                    return parsed_date.strftime('%Y-%m-%d')
-            except ValueError:
-                continue
-        
-        # If all parsing attempts fail, return the original string
-        return date_str

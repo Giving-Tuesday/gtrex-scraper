@@ -3,6 +3,7 @@ Common utility functions and constants used throughout the scraper.
 """
 
 import asyncio
+import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -10,8 +11,11 @@ from urllib.parse import urlparse
 
 import aiohttp
 import numpy as np
+import openai
 import pandas as pd
+from dotenv import load_dotenv
 from Levenshtein import jaro, jaro_winkler, ratio
+from pydantic import BaseModel
 
 # Define project directory and documents directory
 PROJECT_DIR = Path(__file__).resolve().parent.parent.parent.parent
@@ -337,20 +341,146 @@ def clean_url(url: str) -> str:
     return cleaner(url)
 
 
-def difference_dataframe(dict1, dict2):
+def difference_dataframe(dict1, dict2, output_key_difference=False, dict1name=None, dict2name=None) -> pd.DataFrame:
     all_keys = set(dict1.keys()).union(dict2.keys())
     differing_keys = [k for k in all_keys if dict1.get(k) != dict2.get(k)]
     df = pd.DataFrame(
         {
-            "df1": [dict1.get(k) for k in differing_keys],
-            "df2": [dict2.get(k) for k in differing_keys]
+            dict1name or "df1": [dict1.get(k) for k in differing_keys], 
+            dict2name or "df2": [dict2.get(k) for k in differing_keys]
         },
         index=differing_keys
     )
     df.index.name = "key"
-    df = df.dropna(how='all', subset=['df1', 'df2'])
+    df = df.dropna(how='all', subset=[dict1name or "df1", dict2name or "df2"])
     only_in_dict1 = set(dict1.keys()) - set(dict2.keys())
     only_in_dict2 = set(dict2.keys()) - set(dict1.keys())
-    print("Keys only in dict1:", only_in_dict1)
-    print("Keys only in dict2:", only_in_dict2)
+    if output_key_difference:
+        print("Keys in dict1 but not in dict2:", only_in_dict1)
+        print("Keys in dict2 but not in dict1:", only_in_dict2)
     return df
+
+
+
+
+
+
+def match_schema_ai(data):
+    load_dotenv()
+    client = openai.OpenAI()
+    
+
+    class SchemaMatchingKeys(BaseModel):
+        title: Optional[str] = None
+        link: Optional[str] = None
+        description: Optional[str] = None
+        doi: Optional[str] = None
+        url: Optional[str] = None
+        pdf_url: Optional[str] = None
+        itemType: Optional[str] = None
+        creators: Optional[str] = None
+        tags: Optional[str] = None
+        abstractNote: Optional[str] = None
+        date: Optional[str] = None
+        publicationTitle: Optional[str] = None
+        journalAbbreviation: Optional[str] = None
+        volume: Optional[str] = None
+        issue: Optional[str] = None
+        language: Optional[str] = None
+        pages: Optional[str] = None
+        ISSN: Optional[str] = None
+        libraryCatalog: Optional[str] = None
+        accessDate: Optional[str] = None
+        shortTitle: Optional[str] = None
+        extra: Optional[str] = None
+        university: Optional[str] = None
+        thesisType: Optional[str] = None
+        numPages: Optional[str] = None
+        ISBN: Optional[str] = None
+        publisher: Optional[str] = None
+        genre: Optional[str] = None
+        series: Optional[str] = None
+        repository: Optional[str] = None
+        archiveID: Optional[str] = None
+        rights: Optional[str] = None
+        institution: Optional[str] = None
+        place: Optional[str] = None
+        archiveLocation: Optional[str] = None
+        proceedingsTitle: Optional[str] = None
+        conferenceName: Optional[str] = None
+        bookTitle: Optional[str] = None
+        edition: Optional[str] = None
+        start_page: Optional[str] = None
+        end_page: Optional[str] = None
+        date_published_print: Optional[str] = None
+        date_published_online: Optional[str] = None
+        ISSN_print: Optional[str] = None
+        ISSN_electronic: Optional[str] = None
+        ISBN_print: Optional[str] = None
+        ISBN_electronic: Optional[str] = None
+
+
+    class MatchedSchema(BaseModel):
+        matched_schema: SchemaMatchingKeys
+
+
+    messages=[
+        {
+            "role": "system",
+            "content": (
+                "You are an expert in metadata schema matching. You will be given a structured dataset "
+                "as a JSON object. Your job is to identify, for each field in the target schema, the key path "
+                "in the input data where the corresponding value can be found. "
+                "Return these key paths using dot notation for nested fields. If a field is not found, return null. "
+                "Do not extract values—only the keys that would lead to those values."
+            )
+        },
+        {
+            "role": "user",
+            "content": json.dumps(data)
+        }
+    ]
+
+
+    completion = client.beta.chat.completions.parse(
+        model="o4-mini",
+        messages=messages,
+        response_format=MatchedSchema,
+    )
+
+    return completion.choices[0].message.parsed.matched_schema
+
+
+
+async def classify_row(client, row, model='o4-mini'):
+    CLASSIFICATION_PROMPT = "**Steps**\n\n1. **Review the Title and Abstract**  \n   Read the title and abstract carefully to understand the article’s focus.\n\n2. **Apply Classification Criteria**  \n   - **In Scope:** The article discusses generosity, philanthropy, charitable giving, volunteering, or nonprofit/social‑sector insights (e.g., donation patterns, volunteer engagement, social impact of nonprofits).  \n   - **Out of Scope:** The article does not meaningfully relate to the above topics (e.g., technology, medicine, business unrelated to giving; promotional content for commercial products/services).\n\n3. **Determine Final Classification**  \n   Conclude with either \"In Scope\" or \"Out of Scope\"\n\n---\n\n**Output Format**\n\n- **Final Classification:** “In Scope” or “Out of Scope”\n\n---\n\n**Examples**\n\n**Example 1**  \n- **Title:** “Volunteerism and Social Capital in Urban Communities”  \n- **Abstract:** “This study examines how volunteer engagement in city neighborhoods contributes to building social trust and networks. Findings indicate that higher volunteer participation is correlated with greater civic cohesion and charitable activities within communities.”  \n- **Final Classification:** In Scope\n\n**Example 2**  \n- **Title:** “Advances in Quantum Computing Algorithms for Data Encryption”  \n- **Abstract:** “We propose a novel quantum algorithm that significantly improves data encryption speed and security. The paper discusses computational complexity and provides simulation results outperforming classical algorithms.”  \n- **Final Classification:** Out of Scope\n\n**Example 3**  \n- **Title:** “Corporate Social Responsibility and Employee Giving: A Case Study of Workplace Donation Programs”  \n- **Abstract:** “This article explores how a company’s CSR initiatives, specifically workplace giving campaigns and donation matching, affect employee engagement. Through surveys and interviews, it analyzes the increase in charitable contributions and the motivational factors for employees when employers actively support philanthropy.”  \n- **Final Classification:** In Scope\n\n**Example 4**  ss\n- **Title:** “What explains ‘generosity’ in the public financing of high‑tech drugs? An empirical investigation of 25 OECD countries and 11 controversial drugs”  \n- **Abstract:** “In times of increasing cost pressures, public healthcare systems in OECD countries face the question of whether and to which extent new high‑tech drugs are to be financed within their public healthcare systems. Systematic empirical research that explains across‑country variation in these decisions is, however, almost non‑existent. We analyse an original dataset that contains coverage decisions for 11 controversial drugs in 25 OECD countries using multilevel modelling. Our results indicate that the ‘generosity’ with which controversial new drugs are publicly financed is unrelated to a country’s wealth and general expenditure levels for healthcare. However, healthcare systems financed through social insurance contributions tend to be more generous than tax‑financed ones. Moreover, we uncover evidence suggesting that the institutional characteristics of the decision‑making process matter systematically for decisions on whether to finance controversial drugs.”  \n- **Final Classification:** Out of Scope\n\n#Notes\n\n- The scope may be defined by specific keywords, fields of study, or themes. Adapt the classification criteria accordingly.\n- Consider variations or synonyms in language that may imply relevance to the scope even if the exact keywords are not used.\n\n\nRemember: ONLY output either \"In Scope\" or \"Out of Scope\""
+    semaphore = asyncio.Semaphore(20)  # limit to 5 concurrent requests
+    async with semaphore:
+        response = await client.responses.create(
+            model=model,
+            input=[
+                {"role": "developer", "content": CLASSIFICATION_PROMPT},
+                {"role": "user", "content": f"Title: {row['title']}\nAbstract: {row['abstract']}"},
+            ],
+            text={
+                "format": {
+                "type": "json_schema",
+                "name": "scope_classification",
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "in_scope": { "type": "boolean" }
+                    },
+                    "required": ["in_scope"],
+                    "additionalProperties": False
+                },
+                "strict": True,
+            }
+        }
+     )
+        return json.loads(response.output_text)
+
+async def classify_all_rows(df, model='o4-mini'):
+    client = openai.OpenAI()
+    tasks = [classify_row(client, row, model=model) for _, row in df.iterrows()]
+    return await asyncio.gather(*tasks)

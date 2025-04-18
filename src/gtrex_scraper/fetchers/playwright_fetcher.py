@@ -30,6 +30,7 @@ class PlaywrightFetcher(BaseFetcher):
             "academic.oup.com": "#ContentColumn > div.content-inner-wrap > div.article-body.js-content-body",
             "journals.sagepub.com": "div#abstracts",
             "sciencedirect.com": "div#abstracts",
+            "heinonline.org": "#results > center > span.cite_title",
         }
     
     def can_fetch(self, article_info) -> bool:

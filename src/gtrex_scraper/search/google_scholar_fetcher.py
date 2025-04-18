@@ -11,7 +11,7 @@ import os
 import re
 from concurrent.futures import as_completed
 from typing import Dict, List, Union
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 import openai
@@ -41,7 +41,8 @@ class GoogleScholarFetcher:
     Handles the search logic, results parsing, and metadata extraction.
     """
     
-    article_citation_id_pat = re.compile(r"&d=(\d+)")
+    article_citation_id_data_clk_pat = re.compile(r"&d=(\d+)")
+    article_citation_id_pat = re.compile(r'href="/scholar\?cites=(\d+)')
     author_citation_id_pat = re.compile(r"/citations\?user=(.*?)&")
     num_results_pat = re.compile(r"(\d{1,3}(?:[.,]\d{3})*) results")
     url = 'https://scholar.google.com/scholar'
@@ -66,11 +67,9 @@ class GoogleScholarFetcher:
             global logger
             logger = setup_logger(name=__name__, log_level=log_level, log_file=log_file)
         
-        # Set up search term filter for logger
         self.search_term_filter = SearchTermFilter(search_term='N/A')
         logger.addFilter(self.search_term_filter)
         
-        # Initialize IP rotation if requested
         self.gateway = None
         if use_gateway:
             load_dotenv()
@@ -81,7 +80,6 @@ class GoogleScholarFetcher:
             self.gateway = ApiGateway("https://scholar.google.com", regions=EXTRA_REGIONS, verbose=False)
             self.gateway.start()
         
-        # Initialize OpenAI parser if requested
         self.use_openai = use_openai
         self.openai_parser = None
         self.client = None
@@ -91,8 +89,9 @@ class GoogleScholarFetcher:
                 raise EnvironmentError("OPENAI_API_KEY environment variable is required but not set when use_openai=True")
             self.client = openai.AsyncClient()
         
-        # Set defaults
         self.search_term = None
+        self.cluster_id = None
+        self.request_type = None  # 'search' or 'cluster'
         self._search_results = None
         self._parsed_results = None
         self._zotero_metadata = None
@@ -153,64 +152,291 @@ class GoogleScholarFetcher:
         return 0
     
     def _parse_result_page(self, page_soup: BeautifulSoup) -> List[Dict]:
-        """
-        Parse a single page of Google Scholar results.
-        
-        Args:
-            page_soup: BeautifulSoup object containing the page content
-            
-        Returns:
-            List[Dict]: List of dictionaries containing parsed results
-        """
         parsed_data = []
         page_number = getattr(page_soup, 'page_number', -1)
-
         for result in page_soup.find_all("div", class_="gs_r gs_or gs_scl"):
-            entry = {'page_number': page_number}
-            
-            # Extract title and URL
-            title_tag = result.find("h3", class_="gs_rt")
-            if title_tag:
-                if not title_tag.a:
-                    entry["title"] = title_tag.text.replace("[CITATION][C]",'')  # for non-hyperlinked results
-                else:
-                    entry["title"] = title_tag.a.text
-                    entry["link"] = unquote(title_tag.a["href"])
-                    entry['id'] = title_tag.a['id']
-                    entry['article_citation_id'] = self.article_citation_id_pat.search(
-                        title_tag.a['data-clk']).group(1)
-
-            # Extract author and source info
-            author_source_tag = result.find("div", class_="gs_a")
-            if author_source_tag:
-                entry["authors_source"] = author_source_tag.text
-                if author_url := author_source_tag.find("a", href=True):
-                    entry['author_citation_id'] = self.author_citation_id_pat.search(
-                        author_url['href']).group(1)
-                else:
-                    entry['author_citation_id'] = np.nan
-                    
-            # Extract description
-            description_tag = result.find("div", class_="gs_rs")
-            if description_tag:
-                entry["description"] = description_tag.text
-
-            # Extract citation count
-            cited_by_tag = result.find("a", href=lambda x: x and "cites=" in x)
-            if cited_by_tag:
-                entry["cited_by"] = cited_by_tag.text
-
-            # Extract other links
-            other_links = result.find_all("a", href=True)
-            entry["other_links"] = {
-                link.text: link["href"] 
-                for link in other_links 
-                if link.text not in ("Save", "Cite")
-            }
-
+            entry = self.parse_single_entry(result)
+            entry['page_number'] = page_number
+            entry['source_url']  = getattr(page_soup, 'source_url', None)
             parsed_data.append(entry)
-
         return parsed_data
+
+    def parse_single_entry(self, result: BeautifulSoup) -> Dict:
+        entry = {}
+        entry['id'] = result['data-cid']
+        title_tag = result.find("h3", class_="gs_rt")
+        if title_tag:
+            if not title_tag.a:
+                entry["title"] = title_tag.text.replace("[CITATION][C]",'')  # for non-hyperlinked results
+                match = self.article_citation_id_pat.search(str(result))
+                if match:
+                    entry['article_citation_id'] = match.group(1)
+                else:
+                    entry['article_citation_id'] = np.nan
+            else:
+                entry["title"] = title_tag.a.text
+                entry["link"] = unquote(title_tag.a["href"])
+                entry['article_citation_id'] = self.article_citation_id_data_clk_pat.search(title_tag.a['data-clk']).group(1)
+
+        author_source_tag = result.find("div", class_="gs_a")
+        if author_source_tag:
+            entry["authors_source"] = author_source_tag.text
+            if author_url := author_source_tag.find("a", href=True):
+                entry['author_citation_id'] = self.author_citation_id_pat.search(
+                    author_url['href']).group(1)
+            else:
+                entry['author_citation_id'] = np.nan
+
+        description_tag = result.find("div", class_="gs_rs")
+        if description_tag:
+            entry["description"] = description_tag.text
+
+        cited_by_tag = result.find("a", href=lambda x: x and "cites=" in x)
+        if cited_by_tag:
+            entry["cited_by"] = cited_by_tag.text
+
+        other_links = result.find_all("a", href=True)
+        entry["other_links"] = {
+            link.text: link["href"] 
+            for link in other_links 
+            if link.text not in ("Save", "Cite")
+        }
+        return entry
+    
+
+    def _parse_scholar_url(self, url: str) -> tuple:
+        """
+        Parse a Google Scholar URL and extract key parameters.
+        
+        Args:
+            url: The complete Google Scholar URL
+            
+        Returns:
+            tuple: (request_type, identifier, params)
+        """
+        parsed_url = urlparse(url)
+        params = parse_qs(parsed_url.query)
+        
+        # Determine the type of URL and extract identifier
+        if 'cluster' in params:
+            request_type = 'cluster'
+            identifier = params.get('cluster', [''])[0]
+        elif 'q' in params:
+            request_type = 'search'
+            identifier = params.get('q', [''])[0]
+        else:
+            raise ValueError("URL must contain either 'cluster' or 'q' parameter")
+        
+        if not identifier:
+            raise ValueError(f"No {request_type} identifier found in the provided URL")
+            
+        return request_type, identifier, params
+    
+    def _calculate_optimal_num(self, num_param_int: int, start_index: int, total_results: int) -> int:
+        if num_param_int < 20:
+            return num_param_int
+        page_num = 21
+        remaining = total_results - start_index
+        if remaining < 20 and remaining > 0:
+            page_num = remaining
+        return page_num
+    
+    def _generate_pagination_params(self, request_type: str, identifier: str, 
+                                   base_params: Dict, num_param_int: int) -> List[Dict]:
+        params_list = []
+        
+        # Get total results count for search queries
+        actual_result_count = num_param_int
+        if request_type == 'search':
+            total_results = self._get_total_results(identifier)
+            if total_results <= 0:
+                return []
+            actual_result_count = min(total_results, 1000)  # Google Scholar caps at 1000
+            num_pages = (actual_result_count + 19) // 20  # Ceiling division
+            logger.info(f"Found {total_results} results for search term '{identifier}'")
+        else:
+            # For cluster URLs, use the specified num_param for pagination
+            num_pages = (actual_result_count + 19) // 20  # Ceiling division
+            logger.info(f"Using num={num_param_int} from URL for cluster ID '{identifier}', resulting in {num_pages} page(s)")
+        
+        # Generate parameters for each page
+        for x in range(0, num_pages * 20, 20):
+            # Calculate optimal num value to avoid captchas
+            page_num = self._calculate_optimal_num(num_param_int, x, actual_result_count)
+            
+            # Create page parameters
+            page_params = {
+                'hl': base_params.get('hl', ['en'])[0],
+                'as_sdt': base_params.get('as_sdt', ['0,5'])[0],
+                'num': str(page_num),
+                'start': str(x)
+            }
+            
+            # Add type-specific parameters
+            if request_type == 'search':
+                page_params['q'] = identifier
+                page_params['oq'] = base_params.get('oq', [''])[0]
+            else:  # cluster
+                page_params['cluster'] = identifier
+            
+            # Add any other parameters from the original URL
+            for key, value_list in base_params.items():
+                if key not in ['hl', 'as_sdt', 'num', 'start', 'q', 'oq', 'cluster']:
+                    page_params[key] = value_list[0]
+            
+            params_list.append(page_params)
+            
+        return params_list
+    
+    def _execute_requests_multi(self, all_params_list: List[Dict], params_to_url: Dict[int, str], max_retries: int = 2) -> List:
+        _search_results = []
+        failed_params = []
+        
+        # First attempt - fetch all pages concurrently
+        with FuturesSession(max_workers=5) as session:
+            session.headers.update(self.headers)
+            if self.gateway:
+                session.mount('https://scholar.google.com/', self.gateway)
+                
+            futures = [session.get(self.url, params=params) for params in all_params_list]
+            futures_to_index = {future: idx for idx, future in enumerate(futures)}
+            
+            progress_desc = f"Fetching results from multiple URLs"
+            progress_bar = tqdm(total=len(futures), desc=progress_desc, colour="green")
+            for future in as_completed(futures):
+                try:
+                    resp = future.result()
+                    page_num = futures_to_index[future]
+                    params = all_params_list[page_num]
+                    if 400 <= resp.status_code < 500:  # Any 4xx status code
+                        failed_params.append((params, page_num))
+                    else:
+                        resp.page_number = page_num  # Add page number to response object
+                        resp.source_url = params_to_url.get(page_num)  # Add source URL
+                        _search_results.append(resp)
+                except Exception:
+                    page_num = futures_to_index[future]
+                    failed_params.append((all_params_list[page_num], page_num))
+                progress_bar.update(1)
+            progress_bar.close()
+        
+        # Retry failed requests up to max_retries times
+        retry_count = 0
+        while failed_params and retry_count < max_retries:
+            retry_count += 1
+            logger.info(f"Retry attempt {retry_count}/{max_retries}: Retrying {len(failed_params)} failed requests...")
+            
+            successful_retries = 0
+            still_failed_params = []
+            
+            with FuturesSession(max_workers=1) as session:  # Lower concurrency for retries
+                if self.gateway:
+                    session.mount('https://scholar.google.com/', self.gateway)
+                    
+                retry_futures = [session.get(self.url, headers=self.headers, params=params) 
+                            for params, _ in failed_params]
+                retry_progress = tqdm(total=len(retry_futures), 
+                                    desc=f"Retry attempt {retry_count}/{max_retries}", 
+                                    colour="green")
+                
+                for future, (params, page_num) in zip(as_completed(retry_futures), failed_params):
+                    try:
+                        resp = future.result()
+                        if resp.status_code < 400 or resp.status_code >= 500:  # Accept anything but 4xx
+                            resp.page_number = page_num  # Add page number to response object
+                            resp.source_url = params_to_url.get(page_num)  # Add source URL
+                            _search_results.append(resp)
+                            successful_retries += 1
+                        else:
+                            still_failed_params.append((params, page_num))
+                    except Exception:
+                        still_failed_params.append((params, page_num))
+                    retry_progress.update(1)
+                retry_progress.close()
+
+            # Update failed_params for next iteration
+            failed_params = still_failed_params
+            
+            if successful_retries > 0:
+                logger.info(f"Retry attempt {retry_count}/{max_retries}: Successfully retried {successful_retries} out of {len(failed_params) + successful_retries} failed requests")
+        
+        # Final log message after all retries
+        if not failed_params:
+            logger.info(f"All requests were successfully completed after {retry_count} retry attempts")
+        else:
+            logger.warning(f"Some requests could not be completed. {len(failed_params)} requests failed after {max_retries} retry attempts")
+        
+        return _search_results
+        
+    def _get_results(self, params_list: List[Dict], request_type: str, identifier: str) -> List[BeautifulSoup]:
+        """
+        Get results from Google Scholar for a given set of parameters.
+        
+        Args:
+            params_list: List of parameter dictionaries for each request
+            request_type: Type of request ('search' or 'cluster')
+            identifier: The search term or cluster ID
+            
+        Returns:
+            List[BeautifulSoup]: List of BeautifulSoup objects containing parsed results
+        """
+        self.request_type = request_type
+        
+        if request_type == 'search':
+            self.search_term = identifier
+            self.search_term_filter.search_term = identifier
+        else:  # cluster
+            self.cluster_id = identifier
+            self.search_term_filter.search_term = f"cluster:{identifier}"
+        
+        # Create mappings for multi-URL execution
+        dummy_url = "dummy_url"  # Just a placeholder
+        params_to_url = {i: dummy_url for i in range(len(params_list))}
+        
+        # Execute the requests using the multi-URL method
+        _search_results = self._execute_requests_multi(
+            params_list,
+            params_to_url
+        )
+                    
+        # Parse the response content
+        soups = []
+        for page_response in _search_results:
+            soup = BeautifulSoup(page_response.text, parse_only=self.strainer, features="lxml")
+            soup.page_number = page_response.page_number  # Transfer page number from response to soup
+            soups.append(soup)
+
+        self._search_results = soups
+        return soups
+        
+    def get_results_from_url(self, url: str) -> List[BeautifulSoup]:
+        """
+        Get results from a Google Scholar URL (either search or cluster).
+        
+        Args:
+            url: The complete Google Scholar URL
+            
+        Returns:
+            List[BeautifulSoup]: List of BeautifulSoup objects containing parsed results
+        """
+        # Parse the URL to extract parameters
+        request_type, identifier, params = self._parse_scholar_url(url)
+        
+        # Extract other parameters with defaults
+        num_param = params.get('num', ['100'])[0]
+        num_param_int = int(num_param) if num_param.isdigit() else 100
+        
+        # Generate parameters for all pages
+        params_list = self._generate_pagination_params(request_type, identifier, params, num_param_int)
+        if not params_list:
+            logger.info(f"No results found for {request_type} '{identifier}'")
+            return []
+        
+        # Log the request
+        desc = f"search term '{identifier}'" if request_type == 'search' else f"cluster ID '{identifier}'"
+        logger.info(f"Fetching results for {desc}")
+        
+        return self._get_results(params_list, request_type, identifier)
     
     def get_search_results(self, search_term: str) -> List[BeautifulSoup]:
         """
@@ -222,133 +448,136 @@ class GoogleScholarFetcher:
         Returns:
             List[BeautifulSoup]: List of BeautifulSoup objects containing parsed search results
         """
-        self.search_term = search_term
-        self.search_term_filter.search_term = search_term
+        # Build the search URL
+        search_url = f"{self.url}?q={search_term}&hl=en&as_sdt=0,5&num=21"
+        return self.get_results_from_url(search_url)
         
-        # Get total number of results
-        total_results = self._get_total_results(search_term)
-        total_results = min(total_results, 1000)  # Google Scholar caps at 1000
-        if total_results == 0:
-            logger.info(f"No results found for search term '{search_term}'")
-            return []
-            
-        logger.info(f"Found {total_results} results for search term '{search_term}'")
-        num_pages = (total_results + 19) // 20  # Ceiling division to get number of pages
-        
-        # Create parameter list for each page
-        params_list = [{
-            'hl': 'en',
-            'as_sdt': '0,5',
-            'num': '21',  # max results per page is 20, but setting it exactly at 20 triggers a captcha
-            'q': search_term,
-            'oq': '',
-            'start': str(x)
-        } for x in range(0, num_pages * 20, 20)]
-        
-        _search_results = []
-        failed_params = []
-        
-        # First attempt - fetch all pages concurrently
-        with FuturesSession(max_workers=5) as session:
-            session.headers.update(self.headers)
-            if self.gateway:
-                session.mount('https://scholar.google.com/', self.gateway)
-                
-            futures = [session.get(self.url, params=params) for params in params_list]
-            futures_to_index = {future: idx for idx, future in enumerate(futures)}
-            
-            progress_bar = tqdm(total=len(futures), desc="Fetching search results", colour="green")
-            for future in as_completed(futures):
-                try:
-                    resp = future.result()
-                    page_num = futures_to_index[future]
-                    params = params_list[page_num]
-                    if 400 <= resp.status_code < 500:  # Any 4xx status code
-                        failed_params.append((params, page_num))
-                    else:
-                        resp.page_number = page_num  # Add page number to response object
-                        _search_results.append(resp)
-                except Exception:
-                    page_num = futures_to_index[future]
-                    failed_params.append((params_list[page_num], page_num))
-                progress_bar.update(1)
-            progress_bar.close()
-        
-        # Retry failed requests
-        if failed_params:
-            logger.info(f"Retrying {len(failed_params)} failed requests for search term '{search_term}'...")
-            successful_retries = 0
-            with FuturesSession(max_workers=5) as session:  # Lower concurrency for retries
-                if self.gateway:
-                    session.mount('https://scholar.google.com/', self.gateway)
-                    
-                retry_futures = [session.get(self.url, headers=self.headers, params=params) 
-                               for params, _ in failed_params]
-                retry_progress = tqdm(total=len(retry_futures), desc="Retrying failed requests", colour="green")
-                
-                for future, (_, page_num) in zip(as_completed(retry_futures), failed_params):
-                    try:
-                        resp = future.result()
-                        if resp.status_code < 400 or resp.status_code >= 500:  # Accept anything but 4xx
-                            resp.page_number = page_num  # Add page number to response object
-                            _search_results.append(resp)
-                            successful_retries += 1
-                    except Exception:
-                        continue
-                    retry_progress.update(1)
-                retry_progress.close()
-
-            if successful_retries == len(failed_params):
-                logger.info(f"All {successful_retries} failed requests were successfully retried for search term '{search_term}'")
-            else:
-                logger.warning(f"Some failed requests could not be retried. Successfully retried {successful_retries} out of {len(failed_params)} failed requests for search term '{search_term}'")
-                    
-        # Parse the response content
-        soups = []
-        for page_response in _search_results:
-            soup = BeautifulSoup(page_response.text, parse_only=self.strainer, features="lxml")
-            soup.page_number = page_response.page_number  # Transfer page number from response to soup
-            soups.append(soup)
-
-        self._search_results = soups
-        return soups
-    
-    def parse_search_results(self) -> pd.DataFrame:
+    def get_cluster_results(self, cluster_id: str, max_results: int = 100, **kwargs) -> List[BeautifulSoup]:
         """
-        Parse search results into a pandas DataFrame.
+        Get results from a Google Scholar cluster URL.
+        
+        Args:
+            cluster_id: The cluster ID from the URL
+            max_results: Maximum number of results to fetch (default: 100)
+            **kwargs: Additional parameters to include in the request
             
         Returns:
-            pd.DataFrame: DataFrame containing parsed search results
+            List[BeautifulSoup]: List of BeautifulSoup objects containing parsed cluster results
         """
-        if not self._search_results:
-            logger.error("No search results to parse. Call get_search_results() first.")
-            return pd.DataFrame()
+        # Adjust max_results if it's 20 to avoid captcha
+        num_param = max_results
+        if num_param == 20:
+            num_param = 21
             
-        # Parse each page and combine results
-        dfs = [pd.DataFrame(self._parse_result_page(page_response)) 
-               for page_response in self._search_results]
-               
-        # Combine into a single DataFrame
-        df = pd.concat(dfs, ignore_index=True)
+        # Build the cluster URL
+        cluster_url = f"{self.url}?cluster={cluster_id}&hl=en&as_sdt=0,5&num={num_param}"
         
+        # Add any additional parameters
+        for key, value in kwargs.items():
+            cluster_url += f"&{key}={value}"
+            
+        return self.get_results_from_url(cluster_url)
+        
+
+    def get_results_from_multiple_urls(self, urls: List[str]) -> Dict[str, List[BeautifulSoup]]:
+        """
+        Get results from multiple Google Scholar URLs concurrently.
+        
+        Args:
+            urls: List of complete Google Scholar URLs (either search or cluster)
+            
+        Returns:
+            Dict[str, List[BeautifulSoup]]: Dictionary mapping each URL to its list of BeautifulSoup results
+        """
+        if not urls:
+            return {}
+            
+        # Generate parameter sets for each URL and track which indices belong to which URL
+        all_params_list = []
+        params_to_url = {}  # Map params index to original URL
+        for url in urls:
+            try:
+                request_type, identifier, params = self._parse_scholar_url(url)
+                num_param = params.get('num', ['100'])[0]
+                num_param_int = int(num_param) if num_param.isdigit() else 100
+                
+                params_list = self._generate_pagination_params(request_type, identifier, params, num_param_int)
+                if not params_list:
+                    logger.info(f"No results found for {request_type} '{identifier}' at URL: {url}")
+                    continue
+                    
+                for param in params_list:
+                    params_to_url[len(all_params_list)] = url
+                    all_params_list.append(param)
+                    
+            except Exception as e:
+                logger.error(f"Error processing URL {url}: {e}")
+        
+        if not all_params_list:
+            logger.warning("No valid URLs to process")
+            return {}
+        
+        # Execute all requests concurrently
+        _search_results = self._execute_requests_multi(
+            all_params_list, 
+            params_to_url,
+            max_retries=2
+        )
+        # Build a flat list of soups, each tagged with its source_url
+        soups: List[BeautifulSoup] = []
+        for page_response in _search_results:
+            soup = BeautifulSoup(page_response.text, parse_only=self.strainer, features="lxml")
+            soup.page_number = page_response.page_number
+            soup.source_url = page_response.source_url
+            soups.append(soup)
+        
+        return soups
+    
+    
+    def parse_results(self, results=None) -> pd.DataFrame:
+        """
+        Parse results into a pandas DataFrame.
+        
+        Args:
+            results: Optional list of BeautifulSoup objects to parse. If None, uses self._search_results.
+            
+        Returns:
+            pd.DataFrame: DataFrame containing parsed results
+        """
+        # Use provided results or fall back to instance variable
+        results_to_parse = results if results is not None else self._search_results
+        
+        if not results_to_parse:
+            logger.error("No results to parse. Call get_search_results() or get_cluster_results() first.")
+            return pd.DataFrame()
+
+        entries = []
+        for page_soup in results_to_parse:
+            for entry in self._parse_result_page(page_soup):
+                entries.append(entry)
+        df = pd.DataFrame(entries)
         # Handle duplicate entries, using ID as a unique identifier
         mask = df['id'].isna()
-        df = pd.concat([df[mask], df[~mask].drop_duplicates(subset=['id', 'link'])]).reset_index(drop=True)
+        df = pd.concat([df[mask], df[~mask].drop_duplicates(subset=['id', 'title'])]).reset_index(drop=True)
         
         # Generate a unique ID for each entry
         df['unique_id'] = ['id_' + str(i) for i in range(1, len(df) + 1)]
         
         # Clean and extract additional fields
-        df["link"] = df["link"].str.replace(r'([&?])pq-origsite=gscholar&?', r'\1', regex=True).str.rstrip('?&')
-        df['doi'] = df['link'].apply(extract_doi)
-        df['cited_by'] = df['cited_by'].str.replace("Cited by ",'').astype(float)
-        df["domain"] = df["link"].apply(extract_domain)
-        df['doi'] = df['doi'].apply(lambda x: f"https://doi.org/{x}" if pd.notna(x) else None)
-        df['url'] = df['link'].fillna(df['doi'])
+        if 'link' in df.columns:
+            df["link"] = df["link"].str.replace(r'([&?])pq-origsite=gscholar&?', r'\1', regex=True).str.rstrip('?&')
+            df['doi'] = df['link'].apply(extract_doi)
+            df['doi'] = df['doi'].apply(lambda x: f"https://doi.org/{x}" if pd.notna(x) else None)
+            df['url'] = df['link'].fillna(df['doi'])
+            df["domain"] = df["link"].apply(extract_domain)
+
+        if 'cited_by' in df.columns:
+            df['cited_by'] = df['cited_by'].str.replace("Cited by ",'', regex=False).astype(float)
         
         # Extract PDF and cached URLs from other_links
-        df['pdf_url'] = df['other_links'].apply(self._extract_pdf_link)
-        df['cached_url'] = df['other_links'].apply(self._extract_cached_link)
+        df['pdf_url'] = df['other_links'].apply(self._extract_link_from_other_links, link_type='pdf')
+        df['cached_url'] = df['other_links'].apply(self._extract_link_from_other_links, link_type='cached')
+        df['alternative_url'] = df['other_links'].apply(self._extract_link_from_other_links, link_type='alternative')
         
         # Format titles with titlecase
         df['title'] = df['title'].apply(lambda x: titlecase(x) if pd.notna(x) else x)
@@ -359,44 +588,49 @@ class GoogleScholarFetcher:
         self._parsed_results = df
         
         # Create documents directory
-        self.documents_dir = PROJECT_DIR / "documents" / self.search_term.replace(" ", "_")
+        identifier = self.search_term if self.request_type == 'search' else f"cluster_{self.cluster_id}"
+        self.documents_dir = PROJECT_DIR / "documents" / identifier.replace(" ", "_")
         self.documents_dir.mkdir(parents=True, exist_ok=True)
         
-        logger.info(f"Parsed {len(self._parsed_results)}/{min(1000,self._get_total_results(self.search_term))} total results for search term '{self.search_term}'")
+        if self.request_type == 'search':
+            logger.info(f"Parsed {len(self._parsed_results)}/{min(1000,self._get_total_results(self.search_term))} total results for search term '{self.search_term}'")
+        else:
+            logger.info(f"Parsed {len(self._parsed_results)} total results for cluster ID '{self.cluster_id}'")
         
         return df
+        
     
     @staticmethod
-    def _extract_pdf_link(d):
+    def _extract_link_from_other_links(d, link_type: str):
         """
-        Extract PDF link from other_links dictionary.
+        Extract a specific type of link from other_links dictionary.
         
         Args:
             d: Dictionary of other links
+            link_type: Type of link to extract ('alternative', 'pdf', or 'cached')
             
         Returns:
-            str or None: PDF link if found, otherwise None
+            str or None: Extracted link if found, otherwise None
         """
-        if isinstance(d, dict):
+        if not isinstance(d, dict):
+            return None
+            
+        if link_type == 'alternative':
+            for key, value in d.items():
+                if isinstance(key, str) and (match := re.search(r'All (\d+) versions', key, re.IGNORECASE)):
+                    num = int(match.group(1))
+                    new_num = num if num != 20 else 21
+                    return f"https://scholar.google.com{re.sub(r'num=\d+', f'num={new_num}', value)}"
+        
+        elif link_type == 'pdf':
             for key, value in d.items():
                 if (isinstance(key, str) and re.search(r'\[PDF\]', key, re.IGNORECASE)) or \
                 (isinstance(value, str) and 'viewcontent' in value.lower()):
                     return value
-        return None
-
-    @staticmethod
-    def _extract_cached_link(d):
-        """
-        Extract cached link from other_links dictionary.
         
-        Args:
-            d: Dictionary of other links
-            
-        Returns:
-            str or None: Cached link if found, otherwise None
-        """
-        if isinstance(d, dict):
+        elif link_type == 'cached':
             return d.get("Cached") or d.get("View as HTML")
+            
         return None
         
     async def parse_with_openai(self, results: Union[BeautifulSoup, List[BeautifulSoup]], model: str = "gpt-4") -> List[Dict]:

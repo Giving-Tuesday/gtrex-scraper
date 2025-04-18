@@ -36,7 +36,8 @@ class CustomFormatter(logging.Formatter):
         return super().format(record)
 
 def setup_logger(name: str = __name__, log_level: int = logging.DEBUG, 
-                 log_file: Optional[Path] = DEFAULT_LOG_FILE):
+                 log_file: Optional[Path] = DEFAULT_LOG_FILE,
+                 console: bool = False):
     """
     Configure and return a logger with consistent settings.
     
@@ -44,6 +45,7 @@ def setup_logger(name: str = __name__, log_level: int = logging.DEBUG,
         name: Logger name (usually __name__ from the calling module)
         log_level: Logging level for the logger
         log_file: Optional path to a log file
+        console: If True, log to console as well (default is False)
         
     Returns:
         logging.Logger: Configured logger instance
@@ -69,11 +71,12 @@ def setup_logger(name: str = __name__, log_level: int = logging.DEBUG,
             file_handler.setLevel(log_level)
             logger.addHandler(file_handler)
         
-        # Add console handler
-        console_handler = logging.StreamHandler()
-        console_handler.setFormatter(formatter)
-        console_handler.setLevel(logging.WARNING)  # Only WARNING and above to console
-        logger.addHandler(console_handler)
+        if console:
+            # Add console handler
+            console_handler = logging.StreamHandler()
+            console_handler.setFormatter(formatter)
+            console_handler.setLevel(logging.ERROR)  # Only ERROR and above to console
+            logger.addHandler(console_handler)
     
     return logger
 
