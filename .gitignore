@@ -179,3 +179,5 @@ cython_debug/
 # Ignore all files in notebooks directory except .gitkeep
 notebooks/*
 !notebooks/.gitkeep
+!notebooks/Tutorial.ipynb
+

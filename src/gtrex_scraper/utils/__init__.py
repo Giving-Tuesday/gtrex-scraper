@@ -13,7 +13,14 @@ Key Components:
 """
 
 from .logging_setup import SearchTermFilter, configure_third_party_loggers, setup_logger
-from .utils import PROJECT_DIR, extract_doi, extract_domain, has_value, is_empty_or_nan
+from .utils import (
+    PROJECT_DIR,
+    extract_doi,
+    extract_domain,
+    has_value,
+    is_empty_or_nan,
+    normalize,
+)
 
 __all__ = [
     "extract_domain",
@@ -23,5 +30,6 @@ __all__ = [
     "PROJECT_DIR",
     "setup_logger",
     "configure_third_party_loggers",
+    "normalize",
     "SearchTermFilter"
 ]

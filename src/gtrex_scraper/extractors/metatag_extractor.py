@@ -1,13 +1,16 @@
 """
 Extracts metadata from HTML meta tags using a standardized mapping.
 """
-
 import html
+import re
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
-from bs4 import BeautifulSoup
 import pandas as pd
+from bs4 import BeautifulSoup
+
+from gtrex_scraper.utils import normalize
+from gtrex_scraper.utils.utils import compare_text_similarity
 
 from .base_extractor import BaseExtractor
 
@@ -39,6 +42,84 @@ class MetatagExtractor(BaseExtractor):
         "pdf_url": ["citation_pdf_url", "citation_pdf_url", "citation_abstract_pdf_url", "bepress_citation_pdf_url"],
     }
     
+    @staticmethod
+    def _deduplicate_by_substring(values: List[str], keep_longest: bool = True) -> List[str]:
+        """
+        Deduplicate a list of strings by removing values that are substrings of other values.
+        Uses normalized strings for comparison but returns original strings.
+        
+        Args:
+            values: List of strings to deduplicate
+            keep_longest: If True, keep the longest strings when one is a substring of another
+                        If False, keep the shortest strings
+        
+        Returns:
+            List[str]: Deduplicated list of strings
+        """
+        if not values or len(values) <= 1:
+            return values
+            
+        # Create a mapping of original strings to their normalized versions
+        original_to_normalized = {s: normalize(s) for s in values}
+        
+        # Sort by length of normalized string
+        sorted_values = sorted(values, key=lambda s: len(original_to_normalized[s]), reverse=keep_longest)
+        
+        to_keep = []
+        for i, s in enumerate(sorted_values):
+            normalized_s = original_to_normalized[s]
+            if any(normalized_s in original_to_normalized[longer] for longer in sorted_values[:i]):
+                continue
+            to_keep.append(s)
+        
+        return to_keep
+    
+    @staticmethod
+    def _deduplicate_by_similarity(values: List[str], threshold: float = 0.9, keep_longest: bool = True) -> List[str]:
+        """
+        Deduplicate a list of strings by removing values that are similar based on Levenshtein ratio.
+        
+        Args:
+            values: List of strings to deduplicate
+            threshold: Similarity threshold (0.0 to 1.0) above which strings are considered duplicates
+            keep_longest: If True, keep the longest string when duplicates are found
+        
+        Returns:
+            List[str]: Deduplicated list of strings
+        """
+        if not values or len(values) <= 1:
+            return values
+            
+        # Create a mapping of original strings to their normalized versions
+        original_to_normalized = {s: normalize(s) for s in values}
+        
+        # Sort by length of normalized string (longest first if keep_longest is True)
+        sorted_values = sorted(values, key=lambda s: len(original_to_normalized[s]), reverse=keep_longest)
+        
+        to_keep = []
+        for i, current in enumerate(sorted_values):
+            normalized_current = original_to_normalized[current]
+            
+            # Check if current string is similar to any string we've already decided to keep
+            is_duplicate = False
+            for kept in to_keep:
+                normalized_kept = original_to_normalized[kept]
+                
+                # First check substring containment (fast check)
+                if normalized_current in normalized_kept or normalized_kept in normalized_current:
+                    is_duplicate = True
+                    break
+                    
+                # If not a substring, check Levenshtein similarity
+                similarity = compare_text_similarity(normalized_current,normalized_kept)['levenshtein']
+                if similarity >= threshold:
+                    is_duplicate = True
+                    break
+            
+            if not is_duplicate:
+                to_keep.append(current)
+        
+        return to_keep
     @staticmethod
     def get_undefined_meta_tags(soup: BeautifulSoup) -> set:
         """
@@ -123,6 +204,11 @@ class MetatagExtractor(BaseExtractor):
                     metadata[key] = html.unescape(value)
                 elif isinstance(value, list) and key != "creators":
                     deduplicated = list(set([html.unescape(item) if isinstance(item, str) else item for item in value]))
+                    # For fields that shouldn't be lists (except tags), check for substring containment
+                    if key not in ["tags"] and len(deduplicated) > 1:
+                        deduplicated = self._deduplicate_by_substring(deduplicated)
+                        deduplicated = self._deduplicate_by_similarity(deduplicated)
+                            
                     metadata[key] = deduplicated[0] if len(deduplicated) == 1 else deduplicated
             
             return metadata
@@ -153,7 +239,8 @@ class MetatagExtractor(BaseExtractor):
             attr_name = name or property_attr
             
             if attr_name and tag.has_attr("content"):
-                content_lookup[attr_name.lower()].append(tag["content"].strip())
+                content = re.sub(r'<.*?>', '', tag["content"].strip().removesuffix('...').removesuffix('…'))
+                content_lookup[attr_name.lower()].append(content)
         
         # Process each field in the tag map
         for field, names in self.TAG_MAP.items():
@@ -259,9 +346,14 @@ class MetatagExtractor(BaseExtractor):
             processed_values.extend([self._normalize_date(val) for val in values])
         
         elif field == "doi":
+            # First normalize the DOIs (remove prefix, replace underscores)
+            normalized_dois = [
+                val.replace("doi:", "").replace("_", "/") if val.startswith("doi:") else val.replace("_", "/")
+                for val in values
+            ]
+            # Then filter to only include DOIs that match the standard format (10.xxxx)
             processed_values.extend([
-            val.replace("doi:", "").replace("_", "/") if val.startswith("doi:") else val.replace("_", "/")
-            for val in values
+                doi for doi in normalized_dois if re.search(r'10\.\d{4}', doi)
             ])
         else:
             # For other fields, add all values
@@ -305,3 +397,5 @@ class MetatagExtractor(BaseExtractor):
             return iso
         else:
             return date_str
+        
+

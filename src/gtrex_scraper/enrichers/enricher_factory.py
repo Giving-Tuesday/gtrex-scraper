@@ -8,15 +8,13 @@ This allows dynamic loading of enrichers based on metadata characteristics.
 from typing import Any, Dict, List
 
 from .base_enricher import BaseEnricher
+from .crossref_enricher import CrossrefEnricher
+from .domain_specific import (
+    JSTOREnricher,
+    SSRNEnricher,
+)
+from .openalex_enricher import OpenAlexEnricher
 
-try:
-    from .crossref_enricher import CrossrefEnricher
-    from .jstor_enricher import JSTOREnricher
-    from .openalex_enricher import OpenAlexEnricher
-    from .ssrn_enricher import SSRNEnricher
-except ImportError as e:
-    import logging
-    logging.warning(f"Could not import one or more enrichers: {e}")
 
 class EnricherFactory:
     def __init__(self):

@@ -13,6 +13,7 @@ accurate and complete metadata.
 from .aomjournals_extractor import AOMJournalsExtractor
 from .bristoluniversitypress_extractor import BristolUniversityPressExtractor
 from .degruyter_extractor import DeGruyterExtractor
+from .ebscohost_extractor import EbscoHostExtractor
 from .emerald_extractor import EmeraldExtractor
 from .frontiers_extractor import FrontiersExtractor
 from .guilfordjournals_extractor import GuilfordJournalsExtractor
@@ -51,5 +52,6 @@ __all__ = [
     "AOMJournalsExtractor",
     "BristolUniversityPressExtractor",
     "ProQuestExtractor",
-    "InformitExtractor"
+    "InformitExtractor",
+    "EbscoHostExtractor"
 ]

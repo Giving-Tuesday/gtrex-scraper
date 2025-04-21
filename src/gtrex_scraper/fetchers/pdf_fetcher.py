@@ -5,7 +5,7 @@ Fetches PDF content and saves it to the documents directory.
 Can extract text content from PDFs for further processing.
 """
 
-import aiohttp
+import httpx
 
 from ..utils.logging_setup import setup_logger
 from ..utils.utils import DOCUMENTS_DIR
@@ -66,26 +66,27 @@ class PDFFetcher(BaseFetcher):
             filepath = self.documents_dir / filename
             
             # Fetch the PDF content
-            async with aiohttp.ClientSession() as session:
-           
-                async with session.get(url, headers=self.HEADERS) as response:
-                    if response.status != 200:
-                        logger.error(f"Failed to fetch PDF from {url}: {response.status}")
-                        return None
-                        
-                    # Save the PDF content
-                    pdf_content = await response.read()
-                    with open(filepath, 'wb') as f:
-                        f.write(pdf_content)
+            headers = self.get_headers_for_url(url)
+            
+            async with httpx.AsyncClient(follow_redirects=True) as client:
+                response = await client.get(url, headers=headers)
+                if response.status_code != 200:
+                    logger.error(f"Failed to fetch PDF from {url}: {response.status_code}")
+                    return None
                     
-                    # Extract text content from the PDF
-                    text_content = self._extract_text_from_pdf(pdf_content)
-                    
-                    return {
-                        "pdf_path": str(filepath),
-                        "pdf_content": pdf_content,
-                        "text_content": text_content
-                    }
+                # Save the PDF content
+                pdf_content = response.content
+                with open(filepath, 'wb') as f:
+                    f.write(pdf_content)
+                
+                # Extract text content from the PDF
+                text_content = self._extract_text_from_pdf(pdf_content)
+                
+                return {
+                    "pdf_path": str(filepath),
+                    "pdf_content": pdf_content,
+                    "text_content": text_content
+                }
         except Exception as e:
             logger.error(f"Error fetching PDF from {url}: {e}")
             return None

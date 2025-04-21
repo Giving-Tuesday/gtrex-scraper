@@ -5,7 +5,6 @@ An extractor that improves abstract metadata by either:
 1. Finding missing abstracts using Google Scholar descriptions as search patterns
 2. Enhancing truncated abstracts found by other extractors
 """
-
 import re
 import unicodedata
 from typing import Any, Dict, Optional
@@ -26,10 +25,10 @@ class EnhancedAbstractExtractor(BaseExtractor):
     """
     
     # Length threshold for considering an abstract potentially truncated
-    TRUNCATION_THRESHOLD = 200
+    TRUNCATION_THRESHOLD = 250
     
     # Markers that indicate a truncated abstract
-    TRUNCATION_MARKERS = ['...', '…', '....', '. . .', '[...]', 'etc']
+    TRUNCATION_MARKERS = ['...', '…', '....', '. . .', '[...]']
     
     @staticmethod
     def normalize_text(text):
@@ -64,6 +63,9 @@ class EnhancedAbstractExtractor(BaseExtractor):
             
         description = metadata.get('description')
         abstract = metadata.get('abstractNote')
+
+        if isinstance(abstract, list):
+            abstract = ' '.join(abstract)
         
         # Case 1: We have a description but no abstract
         if description and not abstract:
@@ -81,17 +83,8 @@ class EnhancedAbstractExtractor(BaseExtractor):
                 
         return False
     
+
     def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """
-        Extract or enhance abstractNote by finding content matching patterns.
-        
-        Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'description' and 'abstractNote'
-            
-        Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
-        """
         try:
             # Initialize result
             result = {}
@@ -101,33 +94,100 @@ class EnhancedAbstractExtractor(BaseExtractor):
             if not search_text:
                 return None
                 
-            # Normalize and build search pattern
+            # Normalize the search text
             normalized_search = self.normalize_text(search_text)
             
-            # Escape for regex, but handle ellipsis/truncation specially
-            clean_search = normalized_search
+            # Split by ellipsis and other truncation markers
+            split_patterns = []
             for marker in self.TRUNCATION_MARKERS:
-                clean_search = clean_search.rstrip(marker)
-            clean_search = clean_search.rstrip()  # Remove any trailing spaces
+                if marker in normalized_search:
+                    # Split by the marker and filter out empty strings
+                    parts = [part.strip() for part in normalized_search.split(marker) if part.strip()]
+                    if parts:
+                        split_patterns.extend(parts)
+                        break
             
-            search_pattern = re.escape(clean_search)
-            pattern = re.compile(f"{search_pattern}", re.IGNORECASE)
+            # If no splits were found, use the original text
+            if not split_patterns:
+                split_patterns = [normalized_search.strip()]
             
-            # Find matching content
-            tag = content.find(string=lambda s: s and pattern.search(self.normalize_text(s)))
+            # Remove any truncation markers from the individual patterns
+            clean_patterns = []
+            for pattern in split_patterns:
+                clean_pattern = pattern
+                for marker in self.TRUNCATION_MARKERS:
+                    clean_pattern = clean_pattern.replace(marker, '')
+                clean_pattern = clean_pattern.strip()
+                if clean_pattern:  # Only add non-empty patterns
+                    clean_patterns.append(clean_pattern)
             
-            if not tag:
+
+            # First attempt: Try the current approach (searching individual text nodes)
+            matching_tags = []
+            for clean_pattern in clean_patterns:
+                search_pattern = re.escape(clean_pattern)
+                pattern = re.compile(f"{search_pattern}", re.IGNORECASE)
+                
+                # Find matching content in text nodes
+                tags = content.find_all(string=lambda s: s and pattern.search(self.normalize_text(s)))
+                matching_tags.extend(tags)
+
+            # Second attempt (only if first attempt failed): Try container-based approach
+            if not matching_tags:
+                # Look for abstract containers specifically
+                abstract_containers = content.find_all(['div', 'section'], 
+                                                    class_=lambda c: c and ('abstract' in c.lower() if c else False))
+                
+                # Check each container's full text against our patterns
+                for container in abstract_containers:
+                    container_text = self.normalize_text(container.get_text())
+                    for clean_pattern in clean_patterns:
+                        if clean_pattern in container_text:
+                            # If we find a match, create a custom Tag object to maintain compatibility
+                            # with the rest of the code that expects tag objects
+                            matching_tags.append(container)
+                            break
+            
+            # Find the best container that contains the most matches
+            best_container = None
+            max_matches = 0
+
+            for tag in matching_tags:
+                # If the tag is already a container element (from second attempt)
+                if hasattr(tag, 'name') and tag.name in ['div', 'section', 'article', 'abstract']:
+                    container = tag  # Use the tag itself as the container
+                    container_text = self.normalize_text(container.get_text())
+                    matches = sum(1 for pattern in clean_patterns if pattern in container_text)
+                    
+                    if matches > max_matches:
+                        max_matches = matches
+                        best_container = container
+                else:
+                    # Original logic for text nodes (from first attempt)
+                    container = tag.parent
+                    while container and (len(container.get_text()) < 1500 or len(container.name) < 3):
+                        if container.name in ['div', 'section', 'article', 'abstract']:
+                            # Count how many of our patterns match within this container
+                            container_text = self.normalize_text(container.get_text())
+                            matches = sum(1 for pattern in clean_patterns if pattern in container_text)
+                            
+                            if matches > max_matches:
+                                max_matches = matches
+                                best_container = container
+                            break
+                        container = container.parent
+            
+            # Use the best container text if found, otherwise use the first matching tag
+            if best_container:
+                full_abstract = best_container.get_text(strip=True)
+            elif matching_tags:
+                # Check if the first matching tag is a string or an element
+                if hasattr(matching_tags[0], 'string') and matching_tags[0].string:
+                    full_abstract = matching_tags[0].string
+                else:
+                    full_abstract = matching_tags[0].get_text(strip=True)
+            else:
                 return None
-                
-            # Get a good container for better context
-            container = tag.parent
-            while container and (len(container.get_text()) < 1500 or len(container.name) < 3):
-                if container.name in ['p', 'div', 'section', 'article', 'abstract']:
-                    break
-                container = container.parent
-                
-            # Use the container text if found, otherwise just the tag text
-            full_abstract = container.get_text(strip=True) if container else tag.string
             
             # Only include if it's actually longer/better than what we had
             current_abstract_len = len(metadata.get('abstractNote', ''))
@@ -142,3 +202,4 @@ class EnhancedAbstractExtractor(BaseExtractor):
             url = metadata.get("url", "unknown")
             logger.error(f"Error in EnhancedAbstractExtractor for {url}: {e}")
             return None
+        

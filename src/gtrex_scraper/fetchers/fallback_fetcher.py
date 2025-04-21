@@ -6,7 +6,7 @@ A simple progressive fetcher that tries different fetching methods in sequence:
 2. If that returns a 403 status code, try with curl requests
 3. If that still returns a 403, use Playwright as a last resort
 """
-import aiohttp
+import httpx
 
 from ..utils.logging_setup import setup_logger
 from .base_fetcher import BaseFetcher
@@ -131,8 +131,8 @@ class FallbackFetcher(BaseFetcher):
                 "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
             }
             
-            async with aiohttp.ClientSession() as session:
-                async with session.head(url, headers=headers, allow_redirects=True) as resp:
-                    return resp.status
+            async with httpx.AsyncClient(follow_redirects=True) as client:
+                resp = await client.head(url, headers=headers, follow_redirects=True)
+                return resp.status_code
         except Exception:
             return 0  # Return 0 for any error

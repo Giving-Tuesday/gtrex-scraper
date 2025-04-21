@@ -5,16 +5,10 @@ Enriches metadata using JSTOR data, fetched directly from JSTOR pages.
 This enricher is particularly useful for academic articles hosted on JSTOR.
 """
 
-import asyncio
 import re
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
-from curl_cffi import requests as curl_requests
-
-from gtrex_scraper.utils.utils import is_empty_or_nan
-
-from .base_enricher import BaseEnricher
+from ..base_enricher import BaseEnricher
 
 
 class JSTOREnricher(BaseEnricher):
@@ -27,14 +21,9 @@ class JSTOREnricher(BaseEnricher):
         """
         Initialize the JSTOR enricher.
         """
-        self.HEADERS = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
-        }
-        self.enrichment_stats = {
-            'total_enriched': 0,
-            'fields_enriched': {}
-        }
-    
+        super().__init__()
+        self.base_url = "https://www.jstor.org/access-delivery-service/get-turnaway-data/"
+        
     def can_enrich(self, metadata: Dict[str, Any]) -> bool:
         """
         Determines if this enricher can enrich the given metadata.
@@ -56,35 +45,7 @@ class JSTOREnricher(BaseEnricher):
             
         return False
     
-    async def enrich(self, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """
-        Enrich metadata using JSTOR data.
-        
-        Args:
-            metadata: The metadata to enrich
-            
-        Returns:
-            Optional[Dict[str, Any]]: A dictionary containing enriched metadata fields or None
-        """
-        try:
-            jstor_id = self._extract_jstor_id(metadata)
-            if not jstor_id:
-                return None
-                
-            # Fetch data from JSTOR
-            jstor_data = await self._fetch_jstor_data(jstor_id)
-            if not jstor_data:
-                return None
-                
-            # Transform JSTOR data to standard format
-            jstor_metadata = self._transform_jstor_to_metadata(jstor_data)
-            
-            return jstor_metadata
-        except Exception as e:
-            print(f"Error enriching metadata with JSTOR: {e}")
-            return None
-    
-    def _extract_jstor_id(self, metadata: Dict[str, Any]) -> Optional[str]:
+    def _extract_identifiers(self, metadata: Dict[str, Any]) -> Optional[str]:
         """
         Extract the JSTOR ID from the metadata.
         
@@ -106,7 +67,7 @@ class JSTOREnricher(BaseEnricher):
             
         return None
     
-    async def _fetch_jstor_data(self, jstor_id: str) -> Optional[Dict[str, Any]]:
+    async def _fetch_source_data(self, jstor_id: str) -> Optional[Dict[str, Any]]:
         """
         Fetch data from JSTOR for the given ID.
         
@@ -116,44 +77,19 @@ class JSTOREnricher(BaseEnricher):
         Returns:
             Optional[Dict[str, Any]]: The JSTOR data or None
         """
-        url = f"https://www.jstor.org/access-delivery-service/get-turnaway-data/{jstor_id}"
+        url = f"{self.base_url}{jstor_id}"
+        data = await self._fetch_data(url)
         
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            response = await asyncio.get_event_loop().run_in_executor(
-                executor, 
-                lambda: self._make_curl_request(url)
-            )
+        if data:
+            return {
+                **data.get('contentData', {}),
+                **data.get('appendixData', {}),
+                'jstorId': jstor_id
+            }
         
-        if response and response.status_code == 200:
-            try:
-                data = response.json()
-                return {
-                    **data.get('contentData', {}),
-                    **data.get('appendixData', {}),
-                    'jstorId': jstor_id
-                }
-            except Exception as e:
-                print(f"Error parsing JSTOR response: {e}")
-                
         return None
     
-    def _make_curl_request(self, url: str):
-        """
-        Make a curl request to the specified URL.
-        
-        Args:
-            url: The URL to request
-            
-        Returns:
-            Response object or None
-        """
-        try:
-            return curl_requests.get(url, headers=self.HEADERS)
-        except Exception as e:
-            print(f"Error making curl request to {url}: {e}")
-            return None
-    
-    def _transform_jstor_to_metadata(self, jstor_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _transform_to_metadata(self, jstor_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform JSTOR data to standard metadata format.
         
@@ -242,51 +178,3 @@ class JSTOREnricher(BaseEnricher):
         metadata['itemType'] = 'journalArticle'
         
         return metadata
-    
-    def _merge_metadata(self, base_metadata: Dict[str, Any], new_metadata: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Merge new metadata fields into the base metadata.
-        
-        Args:
-            base_metadata: The existing metadata dictionary
-            new_metadata: New metadata from JSTOR
-            
-        Returns:
-            Dict[str, Any]: The merged metadata dictionary
-        """
-        merged = dict(base_metadata)  # Make a copy
-        
-        # Process each field in the new metadata
-        for key, value in new_metadata.items():
-            if is_empty_or_nan(value):
-                    continue
-            
-                
-            # Add the new value if the field doesn't exist in the base metadata or is empty
-            if key not in merged or is_empty_or_nan(merged[key]):
-                merged[key] = value
-        
-        return merged
-    
-    def _update_stats(self, original_metadata: Dict[str, Any], enriched_metadata: Dict[str, Any]) -> None:
-        """
-        Update enrichment statistics based on what was enriched.
-        
-        Args:
-            original_metadata: The original metadata before enrichment
-            enriched_metadata: The metadata after enrichment
-        """
-        enriched_fields = 0
-        field_counts = {}
-        
-        # Check each field to see if it was enriched
-        for key, value in enriched_metadata.items():
-            if key not in original_metadata or not original_metadata[key]:
-                if value:
-                    enriched_fields += 1
-                    field_counts[key] = field_counts.get(key, 0) + 1
-                    
-        # Update the statistics
-        self.enrichment_stats['total_enriched'] += enriched_fields
-        for key, count in field_counts.items():
-            self.enrichment_stats['fields_enriched'][key] = self.enrichment_stats['fields_enriched'].get(key, 0) + count

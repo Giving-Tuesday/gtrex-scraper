@@ -62,6 +62,7 @@ cd gtrex-scraper
 ```
 pip install poetry
 poetry install
+poetry run enable-widgets
 ```
 Set up environment variables in `.env` file:
 

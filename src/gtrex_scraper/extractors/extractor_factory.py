@@ -15,6 +15,7 @@ from .domain_specific import (
     BristolUniversityPressExtractor,
     DeGruyterExtractor,
     EmeraldExtractor,
+    EbscoHostExtractor,
     FrontiersExtractor,
     GuilfordJournalsExtractor,
     HealthAffairsExtractor,
@@ -75,6 +76,8 @@ class ExtractorFactory:
         self.register_domain_extractor("bristoluniversitypressdigital.com", BristolUniversityPressExtractor())
         self.register_domain_extractor("search.proquest.com", ProQuestExtractor())
         self.register_domain_extractor("search.informit.org", InformitExtractor())
+        self.register_domain_extractor("search.ebscohost.com", EbscoHostExtractor())
+
         
 
         # Register general extractors in priority order

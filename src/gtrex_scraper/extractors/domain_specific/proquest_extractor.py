@@ -12,6 +12,8 @@ from typing import Any, Dict, Optional
 import pandas as pd
 from bs4 import BeautifulSoup
 
+from gtrex_scraper.utils import has_value
+
 from ..base_extractor import BaseExtractor
 
 
@@ -42,7 +44,7 @@ class ProQuestExtractor(BaseExtractor):
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the domain is from search.proquest.com and the content contains
-        the expected elements.
+        any of the expected elements for either parsing method.
         
         Args:
             content: The content to analyze, typically a BeautifulSoup object
@@ -64,10 +66,7 @@ class ProQuestExtractor(BaseExtractor):
         try:
             # Use the BeautifulSoup object directly
             soup = content
-                
-            # Check if we can find the expected elements
-            header_div = soup.find("div", class_="header_docview_page clearfix")
-            return bool(header_div)
+            return any([has_value(self.parse_proquest_docview(soup)), has_value(self.parse_proquest_openview(soup))])
         except Exception:
             return False
     

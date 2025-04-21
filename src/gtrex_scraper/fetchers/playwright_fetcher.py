@@ -66,13 +66,27 @@ class PlaywrightFetcher(BaseFetcher):
             str: The page content after rendering
         """
         try:
+            # Check if we should use headers for this domain
+            use_headers = self.should_use_headers(url)
+            
             async with async_playwright() as p:
                 # Launch browser with appropriate settings
                 browser = await p.chromium.launch(
                     headless=self.headless, 
                     args=["--window-size=1200,800", "--window-position=-800,-1200"]
                 )
-                page = await browser.new_page()
+                
+                # Create context with or without headers
+                if use_headers:
+                    context = await browser.new_context()
+                else:
+                    # Create a minimal context without standard headers
+                    context = await browser.new_context(
+                        user_agent="",  # Empty user agent
+                        viewport={"width": 1200, "height": 800}
+                    )
+                
+                page = await context.new_page()
                 await page.goto(url, wait_until="load")
                 
                 # Handle CAPTCHA if present
@@ -113,6 +127,9 @@ class PlaywrightFetcher(BaseFetcher):
             page: Playwright page object
             url: The URL being fetched
         """
+        # Check if we should use headers for this domain
+        use_headers = self.should_use_headers(url)
+        
         domain = urlparse(url).netloc.replace("www.", "")
         await asyncio.sleep(3)
         

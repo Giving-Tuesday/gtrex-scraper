@@ -5,7 +5,7 @@ Lower numbers indicate higher priority.
 
 # Priority levels for extractors
 PRIORITY_DOMAIN_SPECIFIC = 10  # Domain-specific extractors have highest priority
-PRIORITY_JSTOR_SSRN = 20       # JSTOR and SSRN enrichers (treated as domain-specific)
+PRIORITY_JSTOR_SSRN = 10       # JSTOR and SSRN enrichers (treated as domain-specific)
 PRIORITY_ZOTERO = 30           # Zotero extractor (highest among general extractors)
 PRIORITY_JSONLD = 40          # JSON-LD extractor (second highest among general)
 PRIORITY_METATAG = 45          # Metatag extractor 

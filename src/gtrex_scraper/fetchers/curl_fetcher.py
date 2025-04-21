@@ -81,15 +81,17 @@ class CurlFetcher(BaseFetcher):
             str: The fetched content as text, or empty string on failure
         """
         try:
+            headers = self.get_headers_for_url(url)
+            
             # We need to run curl requests in a thread pool to avoid blocking
             loop = asyncio.get_event_loop()
             response = await loop.run_in_executor(
                 None,
                 lambda: curl_requests.get(
                     url,
-                    headers=self.HEADERS,
+                    headers=headers,
                     allow_redirects=True,
-                    impersonate="firefox133",
+                    impersonate="firefox133" if headers else None,  # Only impersonate if using headers
                     timeout=30
                 )
             )

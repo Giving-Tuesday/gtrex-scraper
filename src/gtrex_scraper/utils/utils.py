@@ -5,11 +5,12 @@ Common utility functions and constants used throughout the scraper.
 import asyncio
 import json
 import re
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 from urllib.parse import urlparse
 
-import aiohttp
+import httpx
 import numpy as np
 import openai
 import pandas as pd
@@ -144,23 +145,23 @@ async def validate_dois(dois: List[str]) -> List[Dict]:
     Returns:
         List[Dict]: List of dictionaries with validation results
     """
-    async def is_valid_doi(session, doi: str) -> Dict:
+    async def is_valid_doi(client, doi: str) -> Dict:
         if not isinstance(doi, str):
             return {"doi": None, "valid": False, "error": None}
 
         url = doi if doi.startswith("https://") else f"https://doi.org/{doi}" 
         try:
             async with asyncio.Semaphore(10):
-                async with asyncio.timeout(10):  # built-in timeout
-                    async with session.get(url, allow_redirects=True) as response:
-                        return {"doi": doi, "valid": bool(response.history), "error": None}
+                response = await client.get(url, follow_redirects=True, timeout=10.0)
+                return {"doi": doi, "valid": bool(response.history), "error": None}
         except Exception as e:
             return {"doi": doi, "valid": False, "error": str(e)}
 
-    async with aiohttp.ClientSession() as session:
-        tasks = [is_valid_doi(session, doi) for doi in dois]
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        tasks = [is_valid_doi(client, doi) for doi in dois]
         return await asyncio.gather(*tasks)
-
+    
+    
 def compare_text_similarity(text1: str, text2: str) -> Dict[str, float]:
     """
     Compare the similarity between two text strings using multiple methods.
@@ -277,6 +278,23 @@ def find_largest_json_dict(s: str) -> str:
 
     return largest_dict
 
+def normalize(s: str) -> str:
+    # 1) Unicode normalize to decomposed form
+    s = unicodedata.normalize('NFD', s)
+    # 2) Remove diacritical marks (optional)
+    s = ''.join(ch for ch in s if unicodedata.category(ch) != 'Mn')
+    # 3) Case‑fold (more aggressive than lower())
+    s = s.casefold()
+    # 4 Remove HTML tags
+    s = re.sub(r'<.*?>', '', s)
+    # 5) Remove punctuation (optional—tweak the regex as you like)
+    s = re.sub(r'[^\w\s]', '', s)
+    # 6) Collapse all whitespace to single spaces
+    s = re.sub(r'\s+', ' ', s)
+    # 7) Strip ends
+    
+    return s.strip()
+
 
 def is_empty_or_nan(value):
     """
@@ -305,10 +323,18 @@ def is_empty_or_nan(value):
     if pd.isna(value):  # This handles np.nan, pd.NA, None, etc.
         return True
     
-    # Check for empty strings, lists, dicts, etc.
-    if isinstance(value, (str, list, dict, tuple, set)) and not value:
-        return True
-        
+    if isinstance(value, dict):
+        if not value:
+            return True
+        return all(is_empty_or_nan(v) for v in value.values())
+
+    if isinstance(value, tuple):
+        if len(value) == 0:
+            return True
+        return all(is_empty_or_nan(v) for v in value)
+
+    if isinstance(value, (str, list, set)) and not value:
+        return True        
     return False
 
 
@@ -503,6 +529,6 @@ async def classify_row(client, row, model='o4-mini'):
         return json.loads(response.output_text)
 
 async def classify_all_rows(df, model='o4-mini'):
-    client = openai.OpenAI()
+    client = openai.AsyncOpenAI()
     tasks = [classify_row(client, row, model=model) for _, row in df.iterrows()]
     return await asyncio.gather(*tasks)

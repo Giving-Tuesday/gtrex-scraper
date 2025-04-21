@@ -20,7 +20,7 @@ import requests
 from bs4 import BeautifulSoup, SoupStrainer
 from dotenv import load_dotenv
 from requests_futures.sessions import FuturesSession
-from requests_ip_rotator import EXTRA_REGIONS, ApiGateway
+from requests_ip_rotator import ApiGateway,EXTRA_REGIONS
 from titlecase import titlecase
 from tqdm import tqdm
 
@@ -51,13 +51,14 @@ class GoogleScholarFetcher:
     }
     STRAINER = SoupStrainer("div", id='gs_res_ccl')
     
-    def __init__(self, use_gateway: bool = True, use_openai: bool = False, 
-                 log_level=logging.DEBUG, log_file=PROJECT_DIR/"scraper.log"):
+    def __init__(self, use_gateway: bool = True, new_endpoints: bool = True, 
+                 use_openai: bool = False, log_level=logging.DEBUG, log_file=PROJECT_DIR/"scraper.log"):
         """
         Initialize the Google Scholar fetcher.
         
         Args:
             use_gateway: Whether to use API Gateway for IP rotation
+            new_endpoints: Whether to force new endpoints for API Gateway
             use_openai: Whether to use OpenAI for parsing (experimental)
             log_level: Logging level
             log_file: Path to log file
@@ -77,8 +78,8 @@ class GoogleScholarFetcher:
                 raise EnvironmentError("AWS_ACCESS_KEY_ID environment variable is required but not set")
             if not os.getenv('AWS_SECRET_ACCESS_KEY'):
                 raise EnvironmentError("AWS_SECRET_ACCESS_KEY environment variable is required but not set")
-            self.gateway = ApiGateway("https://scholar.google.com", regions=EXTRA_REGIONS, verbose=False)
-            self.gateway.start(force=True)
+            self.gateway = ApiGateway("https://scholar.google.com", regions=EXTRA_REGIONS,)
+            self.gateway.start(force=True if new_endpoints else False)
         
         self.use_openai = use_openai
         self.openai_parser = None
@@ -87,7 +88,7 @@ class GoogleScholarFetcher:
         if use_openai:
             if not os.getenv('OPENAI_API_KEY'):
                 raise EnvironmentError("OPENAI_API_KEY environment variable is required but not set when use_openai=True")
-            self.client = openai.AsyncClient()
+            self.client = openai.AsyncClient(follow_redirects=True)
         
         self.search_term = None
         self.cluster_id = None
@@ -570,13 +571,11 @@ class GoogleScholarFetcher:
             df['doi'] = df['doi'].apply(lambda x: f"https://doi.org/{x}" if pd.notna(x) else None)
             df['url'] = df['link'].fillna(df['doi'])
             df["domain"] = df["link"].apply(extract_domain)
+            df = df[df['link'].notna()]
 
         if 'cited_by' in df.columns:
             df['cited_by'] = df['cited_by'].str.replace("Cited by ",'', regex=False).astype(float)
         
-        if 'description' in df.columns:
-            df['description'] = df['description'].str.replace("…",'').str.strip()
-
         # Extract PDF and cached URLs from other_links
         df['pdf_url'] = df['other_links'].apply(self._extract_link_from_other_links, link_type='pdf')
         df['cached_url'] = df['other_links'].apply(self._extract_link_from_other_links, link_type='cached')
@@ -668,8 +667,8 @@ class GoogleScholarFetcher:
             return all_results
         else:
             return await self.openai_parser.parse_results(results, model)
-    
-    def __del__(self):
-        """Clean up resources."""
-        if hasattr(self, 'gateway') and self.gateway:
+        
+
+    def shutdown(self):
+        if self.gateway:
             self.gateway.shutdown()

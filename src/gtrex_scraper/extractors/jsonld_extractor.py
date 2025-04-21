@@ -5,6 +5,8 @@ Extracts metadata from JSON-LD script tags in HTML.
 import json
 from typing import Any, Dict, List, Optional
 
+from gtrex_scraper.utils.utils import find_largest_json_dict
+
 from .base_extractor import BaseExtractor
 
 
@@ -76,7 +78,7 @@ class JsonLdExtractor(BaseExtractor):
                     continue
                     
                 try:
-                    data = json.loads(script.string)
+                    data = json.loads(find_largest_json_dict(script.string))
                     # If it's a list, get the first item
                     if isinstance(data, list) and data:
                         data = data[0]

@@ -9,9 +9,7 @@ import asyncio
 import html
 from typing import Any, Dict, List, Optional
 
-import aiohttp
-
-from gtrex_scraper.utils.utils import has_value, is_empty_or_nan
+from gtrex_scraper.utils.utils import has_value
 
 from .base_enricher import BaseEnricher
 
@@ -27,11 +25,18 @@ class OpenAlexEnricher(BaseEnricher):
         """
         Initialize the OpenAlex enricher.
         """
+        super().__init__()
         self.base_url = "https://api.openalex.org/works"
-        self.contact_email = "you@example.com"  # Replace with a real email
-        self.enrichment_stats = {
-            'total_enriched': 0,
-            'fields_enriched': {}
+        self.contact_email = "you@example.com"
+        self.preferred_fields = {
+            "abstractNote": True,
+            "pdf_url": True,
+            "landing_page_url": True,
+            "topic_domain": True,
+            "field": True,
+            "subfield": True,
+            "topic": True,
+            "score": True
         }
     
     def can_enrich(self, metadata: Dict[str, Any]) -> bool:
@@ -47,40 +52,19 @@ class OpenAlexEnricher(BaseEnricher):
         """
         return has_value(metadata.get("doi"))
     
-    async def enrich(self, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _extract_identifiers(self, metadata: Dict[str, Any]) -> List[str]:
         """
-        Enrich metadata using the OpenAlex API.
+        Extract DOIs from the metadata.
         
         Args:
-            metadata: The metadata to enrich
+            metadata: The metadata to extract from
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing enriched metadata fields or None
+            List[str]: List of DOIs or empty list
         """
-        try:
-            dois = [metadata['doi']] if isinstance(metadata['doi'], str) else []
-            if not dois:
-                return None
-                
-            # Fetch data from OpenAlex API
-            openalex_data = await self._fetch_openalex_data(dois)
-            if not openalex_data:
-                return None
-                
-            # Transform OpenAlex data to standard format
-            openalex_metadata = self._transform_openalex_to_metadata(openalex_data[0])
-            
-            # Track statistics - compare with original metadata directly
-            self._update_stats(metadata, openalex_metadata)
-            
-            # Return just the OpenAlex metadata without internal merging
-            # Let the EnrichmentPipeline handle priority-based merging
-            return openalex_metadata
-        except Exception as e:
-            print(f"Error enriching metadata with OpenAlex: {e}")
-            return None
+        return [metadata['doi']] if isinstance(metadata['doi'], str) else []
     
-    async def _fetch_openalex_data(self, dois: List[str]) -> List[Dict[str, Any]]:
+    async def _fetch_source_data(self, dois: List[str]) -> Optional[List[Dict[str, Any]]]:
         """
         Fetch data from OpenAlex API for the given DOIs.
         
@@ -88,39 +72,31 @@ class OpenAlexEnricher(BaseEnricher):
             dois: List of DOIs to fetch data for
             
         Returns:
-            List[Dict[str, Any]]: List of OpenAlex data objects
+            Optional[List[Dict[str, Any]]]: List of OpenAlex data objects or None
         """
         if not dois:
-            return []
+            return None
             
-        async with aiohttp.ClientSession() as session:
-            results = []
+        results = []
+        
+        # Process DOIs in batches
+        for i in range(0, len(dois), 50):
+            batch_dois = dois[i:i+50]
+            doi_filter = "|".join(batch_dois)
             
-            # Process DOIs in batches
-            for i in range(0, len(dois), 50):
-                batch_dois = dois[i:i+50]
-                doi_filter = "|".join(batch_dois)
-                
-                url = f"{self.base_url}?filter=doi:{doi_filter}&per-page=50&mailto={self.contact_email}"
-                
-                try:
-                    async with session.get(url) as response:
-                        if response.status == 200:
-                            data = await response.json()
-                            if "results" in data:
-                                results.extend(data["results"])
-                        else:
-                            print(f"OpenAlex API error: {response.status}")
-                except Exception as e:
-                    print(f"Error fetching from OpenAlex: {e}")
-                
-                # Be nice to the API
-                if i + 50 < len(dois):
-                    await asyncio.sleep(1)
+            url = f"{self.base_url}?filter=doi:{doi_filter}&per-page=50&mailto={self.contact_email}"
             
-            return results
+            data = await self._fetch_data(url)
+            if data and "results" in data:
+                results.extend(data["results"])
+            
+            # Be nice to the API
+            if i + 50 < len(dois):
+                await asyncio.sleep(1)
+        
+        return results if results else None
     
-    def _transform_openalex_to_metadata(self, openalex_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _transform_to_metadata(self, openalex_data: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Transform OpenAlex data to standard metadata format.
         
@@ -130,6 +106,11 @@ class OpenAlexEnricher(BaseEnricher):
         Returns:
             Dict[str, Any]: A dictionary containing transformed metadata fields
         """
+        if not openalex_data or len(openalex_data) == 0:
+            return {}
+            
+        # Use the first result
+        data = openalex_data[0]
         metadata = {}
         
         # Map OpenAlex types to standard item types
@@ -167,49 +148,49 @@ class OpenAlexEnricher(BaseEnricher):
         }
         
         # Extract abstract
-        if "abstract_inverted_index" in openalex_data:
-            metadata["abstractNote"] = self._reconstruct_text(openalex_data["abstract_inverted_index"])
+        if "abstract_inverted_index" in data:
+            metadata["abstractNote"] = self._reconstruct_text(data["abstract_inverted_index"])
         
         # Extract DOI
-        if "doi" in openalex_data:
-            metadata["doi"] = openalex_data["doi"].replace("https://doi.org/", "")
+        if "doi" in data:
+            metadata["doi"] = data["doi"].replace("https://doi.org/", "")
         
         # Extract publication type
-        if "type_crossref" in openalex_data:
-            metadata['itemType'] = type_crossref_to_itemType.get(openalex_data['type_crossref'], openalex_data['type_crossref'])
+        if "type_crossref" in data:
+            metadata['itemType'] = type_crossref_to_itemType.get(data['type_crossref'], data['type_crossref'])
         
         # Extract authors
-        if "authorships" in openalex_data:
-            metadata["creators"] = self._extract_creators(openalex_data["authorships"])
+        if "authorships" in data:
+            metadata["creators"] = self._extract_creators(data["authorships"])
         
         # Extract bibliographic info
-        if "biblio" in openalex_data:
-            biblio = openalex_data["biblio"]
+        if "biblio" in data:
+            biblio = data["biblio"]
             metadata["volume"] = biblio.get("volume")
             metadata["issue"] = biblio.get("issue")
             metadata["start_page"] = biblio.get("first_page")
             metadata["end_page"] = biblio.get("last_page")
         
         # Extract language
-        if "language" in openalex_data:
-            metadata["language"] = openalex_data["language"]
+        if "language" in data:
+            metadata["language"] = data["language"]
         
         # Extract publication date
-        if "publication_date" in openalex_data:
-            metadata["date"] = openalex_data["publication_date"]
+        if "publication_date" in data:
+            metadata["date"] = data["publication_date"]
         
         # Extract URLs
-        if "best_oa_location" in openalex_data and openalex_data["best_oa_location"]:
-            metadata["landing_page_url"] = openalex_data["best_oa_location"].get("landing_page_url")
-            metadata["pdf_url"] = openalex_data["best_oa_location"].get("pdf_url")
+        if "best_oa_location" in data and data["best_oa_location"]:
+            metadata["landing_page_url"] = data["best_oa_location"].get("landing_page_url")
+            metadata["pdf_url"] = data["best_oa_location"].get("pdf_url")
         
         # Extract topic information
-        if "primary_topic" in openalex_data and openalex_data["primary_topic"]:
-            metadata["topic_domain"] = openalex_data["primary_topic"].get("domain", {}).get("display_name")
-            metadata["field"] = openalex_data["primary_topic"].get("field", {}).get("display_name")
-            metadata["subfield"] = openalex_data["primary_topic"].get("subfield", {}).get("display_name")
-            metadata["topic"] = openalex_data["primary_topic"].get("display_name")
-            metadata["score"] = openalex_data["primary_topic"].get("score")
+        if "primary_topic" in data and data["primary_topic"]:
+            metadata["topic_domain"] = data["primary_topic"].get("domain", {}).get("display_name")
+            metadata["field"] = data["primary_topic"].get("field", {}).get("display_name")
+            metadata["subfield"] = data["primary_topic"].get("subfield", {}).get("display_name")
+            metadata["topic"] = data["primary_topic"].get("display_name")
+            metadata["score"] = data["primary_topic"].get("score")
         
         # Unescape HTML entities in text fields
         for key, value in metadata.items():
@@ -263,62 +244,3 @@ class OpenAlexEnricher(BaseEnricher):
                 tokens[i] = word
                 
         return " ".join(token or "" for token in tokens)
-    
-    def _merge_metadata(self, base_metadata: Dict[str, Any], new_metadata: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Merge new metadata fields into the base metadata.
-        
-        Args:
-            base_metadata: The existing metadata dictionary
-            new_metadata: New metadata from OpenAlex
-            
-        Returns:
-            Dict[str, Any]: The merged metadata dictionary
-        """
-        merged = dict(base_metadata)  # Make a copy
-        
-        # Define which fields to prefer from OpenAlex vs. the base metadata
-        preferred_from_openalex = {
-            "abstractNote": True,
-            "pdf_url": True,
-            "landing_page_url": True,
-            "topic_domain": True,
-            "field": True,
-            "subfield": True,
-            "topic": True,
-            "score": True
-        }
-        
-        # Process each field in the new metadata
-        for key, value in new_metadata.items():
-            if is_empty_or_nan(value):
-                continue
-                
-            # Prefer OpenAlex data for certain fields or if the base metadata field is empty
-            if key not in merged or is_empty_or_nan(merged[key]) or preferred_from_openalex.get(key, False):
-                merged[key] = value
-        
-        return merged
-    
-    def _update_stats(self, original_metadata: Dict[str, Any], enriched_metadata: Dict[str, Any]) -> None:
-        """
-        Update enrichment statistics based on what was enriched.
-        
-        Args:
-            original_metadata: The original metadata before enrichment
-            enriched_metadata: The metadata after enrichment
-        """
-        enriched_fields = 0
-        field_counts = {}
-        
-        # Check each field to see if it was enriched
-        for key, value in enriched_metadata.items():
-            if key not in original_metadata or not original_metadata[key]:
-                if value:
-                    enriched_fields += 1
-                    field_counts[key] = field_counts.get(key, 0) + 1
-                    
-        # Update the statistics
-        self.enrichment_stats['total_enriched'] += enriched_fields
-        for key, count in field_counts.items():
-            self.enrichment_stats['fields_enriched'][key] = self.enrichment_stats['fields_enriched'].get(key, 0) + count

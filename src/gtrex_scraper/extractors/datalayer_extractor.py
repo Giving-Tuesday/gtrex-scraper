@@ -19,7 +19,7 @@ class DataLayerExtractor(BaseExtractor):
     Extracts metadata from window.dataLayer script tags in HTML content.
     Particularly useful for sites that use Google Tag Manager and embed structured metadata.
     """
-    DATALAYER_PATTERN = re.compile("window.dataLayer")
+    DATALAYER_PATTERN = re.compile(r"window.dataLayer|dataLayer.push\(\{\"")
     
     def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
         """
@@ -96,6 +96,7 @@ class DataLayerExtractor(BaseExtractor):
     def _transform_datalayer_to_metadata(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Transform dataLayer data to metadata dictionary.
+        Supports both original format and new journal article format.
         
         Args:
             data: The dataLayer data
@@ -105,54 +106,87 @@ class DataLayerExtractor(BaseExtractor):
         """
         metadata = {}
         
-        # Map fields based on the example provided
-        if 'content' in data:
-            content = data['content']
-            
-            # Extract DOI
-            if 'chapter' in content and 'doi' in content['chapter']:
-                metadata['doi'] = content['chapter']['doi']
-            
-            # Extract item type
-            if 'type' in content:
-                metadata['itemType'] = content['type']
-            
-            # Extract book information
-            if 'book' in content:
-                book = content['book']
-                if 'title' in book:
-                    metadata['publicationTitle'] = book['title']
-                    metadata['bookTitle'] = book['title']
-                if 'pisbn' in book:
-                    metadata['ISBN'] = book['pisbn']
-                    metadata['ISBN_print'] = book['pisbn']
-                if 'eisbn' in book:
-                    metadata['ISBN_electronic'] = book['eisbn']
-            
-            # Extract ISSN information if serial exists
-            if 'serial' in content:
-                serial = content['serial']
-                if 'eissn' in serial:
-                    metadata['ISSN_electronic'] = serial['eissn']
-                if 'pissn' in serial:
-                    metadata['ISSN_print'] = serial['pissn']
+        # Check for new format (article/journal pattern)
+        if 'article' in data and 'journal' in data:
+            # Extract DOI from article section
+            if 'article_doi' in data['article']:
+                metadata['doi'] = data['article']['article_doi']
+                
+            # Extract title
+            if 'article_name' in data['article']:
+                metadata['title'] = data['article']['article_name']
+                
+            # Extract journal information
+            if 'journal_name' in data['journal']:
+                metadata['publicationTitle'] = data['journal']['journal_name']
+                
+            # Process ISSN information (format: 'eissn;pissn')
+            if 'journal_eissn_pissn' in data['journal']:
+                issn_values = data['journal']['journal_eissn_pissn'].split(';')
+                if len(issn_values) >= 1 and issn_values[0]:
+                    metadata['ISSN_electronic'] = issn_values[0]
+                if len(issn_values) >= 2 and issn_values[1]:
+                    metadata['ISSN_print'] = issn_values[1]
+                    
+            # Process issue/volume information (format: 'volume;issue;date')
+            if 'issue_vol_no_date' in data['journal']:
+                issue_data = data['journal']['issue_vol_no_date'].split(';')
+                if len(issue_data) >= 1 and issue_data[0]:
+                    metadata['volume'] = issue_data[0]
+                if len(issue_data) >= 2 and issue_data[1]:
+                    metadata['issue'] = issue_data[1]
+                if len(issue_data) >= 3 and issue_data[2]:
+                    metadata['date'] = issue_data[2]
         
-        # Fallback for DOI if not found in content.chapter.doi
-        raw_doi = data.get('doi') or data.get('DOI')
-        if raw_doi:
-            metadata.setdefault('doi', re.sub(r'^(10\.\d+)-', r'\1/', raw_doi))
-
-        
-        # Extract publisher from imprint
-        if 'imprint' in data:
-            metadata['publisher'] = data['imprint']
-        
-        # Extract journal title
-        if 'Journal Title' in data:
-            metadata['journal'] = data['Journal Title']
-        
-        # Extract tags/keywords
-        if 'kwrd' in data:
-            metadata['tags'] = data['kwrd']
+        # Original format processing
+        else:
+            # Map fields based on the example provided
+            if 'content' in data:
+                content = data['content']
+                
+                # Extract DOI
+                if 'chapter' in content and 'doi' in content['chapter']:
+                    metadata['doi'] = content['chapter']['doi']
+                
+                # Extract item type
+                if 'type' in content:
+                    metadata['itemType'] = content['type']
+                
+                # Extract book information
+                if 'book' in content:
+                    book = content['book']
+                    if 'title' in book:
+                        metadata['publicationTitle'] = book['title']
+                        metadata['bookTitle'] = book['title']
+                    if 'pisbn' in book:
+                        metadata['ISBN'] = book['pisbn']
+                        metadata['ISBN_print'] = book['pisbn']
+                    if 'eisbn' in book:
+                        metadata['ISBN_electronic'] = book['eisbn']
+                
+                # Extract ISSN information if serial exists
+                if 'serial' in content:
+                    serial = content['serial']
+                    if 'eissn' in serial:
+                        metadata['ISSN_electronic'] = serial['eissn']
+                    if 'pissn' in serial:
+                        metadata['ISSN_print'] = serial['pissn']
+            
+            # Fallback for DOI if not found in content.chapter.doi
+            raw_doi = data.get('doi') or data.get('DOI')
+            if raw_doi:
+                metadata.setdefault('doi', re.sub(r'^(10\.\d+)-', r'\1/', raw_doi))
+            
+            # Extract publisher from imprint
+            if 'imprint' in data:
+                metadata['publisher'] = data['imprint']
+            
+            # Extract journal title
+            if 'Journal Title' in data:
+                metadata['publicationTitle'] = data['Journal Title']
+            
+            # Extract tags/keywords
+            if 'kwrd' in data:
+                metadata['tags'] = data['kwrd']
         
         return metadata

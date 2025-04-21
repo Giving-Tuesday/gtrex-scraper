@@ -4,7 +4,7 @@ http_fetcher.py
 Fetches HTML or other text-based content via standard HTTP requests.
 """
 
-import aiohttp
+import httpx
 
 from .base_fetcher import BaseFetcher
 
@@ -30,7 +30,7 @@ class HttpFetcher(BaseFetcher):
 
     async def fetch(self, url: str):
         """
-        Use aiohttp to fetch the content at the specified URL.
+        Use httpx to fetch the content at the specified URL.
         Returns the response text if successful, or an empty string on error.
         
         Args:
@@ -40,23 +40,25 @@ class HttpFetcher(BaseFetcher):
             str: The fetched content as text, or empty string on failure
         """
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, headers=self.HEADERS, timeout=30) as resp:
-                    if resp.status == 200:
-                        content = await resp.text()
-                        if content and len(content) > 500:  # Basic check for meaningful content
-                            return content
-                        else:
-                            from ..utils.logging_setup import setup_logger
-                            logger = setup_logger(name=__name__)
-                            logger.warning(f"HttpFetcher: Got 200 response but content too short ({len(content) if content else 0} bytes)")
+            headers = self.get_headers_for_url(url)
+            
+            async with httpx.AsyncClient(follow_redirects=True) as client:
+                resp = await client.get(url, headers=headers, timeout=30.0)
+                if resp.status_code == 200:
+                    content = resp.text
+                    if content and len(content) > 500:  # Basic check for meaningful content
+                        return content
                     else:
                         from ..utils.logging_setup import setup_logger
                         logger = setup_logger(name=__name__)
-                        logger.warning(f"HttpFetcher: Got non-200 status code: {resp.status} for {url}")
-                    
-                    # Return empty string for any failure case
-                    return ""
+                        logger.warning(f"HttpFetcher: Got 200 response but content too short ({len(content) if content else 0} bytes)")
+                else:
+                    from ..utils.logging_setup import setup_logger
+                    logger = setup_logger(name=__name__)
+                    logger.warning(f"HttpFetcher: Got non-200 status code: {resp.status_code} for {url}")
+                
+                # Return empty string for any failure case
+                return ""
         except Exception as e:
             from ..utils.logging_setup import setup_logger
             logger = setup_logger(name=__name__)

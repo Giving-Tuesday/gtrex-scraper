@@ -9,23 +9,19 @@ Key Components:
 - BaseEnricher: Abstract base class defining the enricher interface
 - CrossrefEnricher: Enriches metadata using the Crossref API
 - OpenAlexEnricher: Enriches metadata using the OpenAlex API
-- JSTOREnricher: Enriches metadata for JSTOR articles
-- SSRNEnricher: Enriches metadata for SSRN papers
 - EnricherFactory: Creates and manages enricher instances
+- Domain-specific enrichers: Specialized enrichers for specific publishers/platforms
+  (available in the gtrex_scraper.enrichers.domain_specific subpackage)
 """
 
 from .base_enricher import BaseEnricher
 from .crossref_enricher import CrossrefEnricher
 from .enricher_factory import EnricherFactory
-from .jstor_enricher import JSTOREnricher
 from .openalex_enricher import OpenAlexEnricher
-from .ssrn_enricher import SSRNEnricher
 
 __all__ = [
     "BaseEnricher",
     "CrossrefEnricher",
     "OpenAlexEnricher",
-    "JSTOREnricher",
-    "SSRNEnricher",
     "EnricherFactory"
 ]
