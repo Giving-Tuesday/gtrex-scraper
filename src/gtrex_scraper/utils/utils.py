@@ -466,7 +466,7 @@ async def classify_row(client, row, semaphore, model='o4-mini'):
             model=model,
             input=[
                 {"role": "developer", "content": CLASSIFICATION_PROMPT},
-                {"role": "user", "content": f"Title: {row['title']}\nAbstract: {row['abstract']}"},
+                {"role": "user", "content": f"Title: {row['title']}\nAbstract: {row['abstractNote']}"},
             ],
             text={
                 "format": {

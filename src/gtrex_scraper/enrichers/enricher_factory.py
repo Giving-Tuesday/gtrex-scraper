@@ -46,15 +46,6 @@ class EnricherFactory:
         """
         self.enrichers.append(enricher)
         
-    def get_all_enrichers(self) -> list[BaseEnricher]:
-        """
-        Get all registered enrichers.
-        
-        Returns:
-            List[BaseEnricher]: List of all registered enrichers
-        """
-        return self.enrichers
-        
     def create_enrichers(self, metadata: dict[str, Any]) -> list[BaseEnricher]:
         """
         Create a list of appropriate enrichers for the given metadata.

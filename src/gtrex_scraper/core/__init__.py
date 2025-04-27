@@ -7,6 +7,7 @@ for the metadata extraction and enrichment process.
 
 Key Components:
 - MetadataService: Main facade that coordinates the entire metadata extraction workflow
+- FetcherPipeline: Manages the sequence of fetchers to retrieve content
 - ExtractionPipeline: Manages the sequence of extractors to process content
 - EnrichmentPipeline: Manages the sequence of enrichers to enhance metadata
 - Priorities: Defines priority levels for different metadata sources
@@ -14,6 +15,7 @@ Key Components:
 
 from .enrichment_pipeline import EnrichmentPipeline
 from .extraction_pipeline import ExtractionPipeline
+from .fetcher_pipeline import FetcherPipeline
 from .metadata_service import MetadataService
 from .priorities import (
     PRIORITY_ADOBE,
@@ -31,7 +33,8 @@ from .priorities import (
 
 __all__ = [
     "MetadataService",
-    "ExtractionPipeline", 
+    "FetcherPipeline",
+    "ExtractionPipeline",
     "EnrichmentPipeline",
     "PRIORITY_DOMAIN_SPECIFIC",
     "PRIORITY_JSTOR",

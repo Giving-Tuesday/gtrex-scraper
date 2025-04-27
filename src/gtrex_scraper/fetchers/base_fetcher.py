@@ -85,16 +85,13 @@ class BaseFetcher(ABC):
         
         if is_pdf and fetcher_response.content:
             try:
-                # Use unique_id from article metadata if available
-                unique_id = fetcher_response.article_metadata.get('unique_id')
-                if not unique_id and metadata:
-                    unique_id = metadata.get('unique_id')
-                    
-                if not unique_id:
-                    logger.warning(f"No unique_id provided for PDF from {url}, using fallback naming")
-                    unique_id = url.split('/')[-1].replace('.', '_')
+                # Use id from article metadata if available
+                id = fetcher_response.article_metadata.get('id')
+                if not id:
+                    logger.warning(f"No id provided for PDF from {url}, using fallback naming")
+                    id = url.split('/')[-1].replace('.', '_')
                 
-                filename = f"{unique_id}.pdf"
+                filename = f"{id}.pdf"
                 filepath = DOCUMENTS_DIR / filename
                 
 

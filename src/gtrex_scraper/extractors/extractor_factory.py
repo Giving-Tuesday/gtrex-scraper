@@ -111,18 +111,8 @@ class ExtractorFactory:
             extractor: A domain-specific extractor for this domain
         """
         self.domain_extractors[domain] = extractor
+        self.register_extractor(extractor)
         
-    def create_extractors(self) -> list[BaseExtractor]:
-        """
-        Returns all registered extractors to be used by the metadata pipeline.
-        
-        Returns:
-            List[BaseExtractor]: List of all registered extractors
-        """
-        # Return a combination of all extractors
-        # Domain-specific extractors will check domains in their can_extract method
-        all_extractors = list(self.domain_extractors.values()) + self.extractors
-        return all_extractors
     
     def get_extractors_for_content(self, content: Any, metadata: dict[str, Any]) -> list[BaseExtractor]:
         """

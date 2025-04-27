@@ -53,10 +53,6 @@ class PDFExtractor(BaseExtractor):
                 model="gpt-4.1"
             )
             
-            # Add source information
-            if extracted_metadata:
-                extracted_metadata["pdf_path_source"] = pdf_path
-            
             return self.create_response(metadata=extracted_metadata)
                 
         except Exception as e:

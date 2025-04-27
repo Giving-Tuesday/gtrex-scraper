@@ -13,6 +13,7 @@ from gtrex_scraper.core.priorities import (
     PRIORITY_DOMAIN_SPECIFIC,
     PRIORITY_ENHANCED_ABSTRACT,
 )
+from gtrex_scraper.extractors.extractor_factory import ExtractorFactory
 from gtrex_scraper.models import (
     ExtractorResponse,
     FetcherResponse,
@@ -25,23 +26,25 @@ logger = setup_logger(__name__)
 
 class ExtractionPipeline:
 
-    def __init__(self, extractors):
+    def __init__(self, max_concurrency: int = 20):
         """
-        Initialize the batch extraction pipeline with a list of extractors.
+        Initialize the ExtractionPipeline using the ExtractorFactory.
 
         Args:
-            extractors: A list of extractor instances
+            max_concurrency: Maximum number of concurrent IO-bound extractors
+
         """
-        self.extractors = extractors
+        self.extractor_factory = ExtractorFactory()
+        extractors = self.extractor_factory.extractors
         
         # Categorize extractors based on their self-declared IO_BOUND status
         self.cpu_bound_extractors = [e for e in extractors if not e.is_io_bound]
         self.io_bound_extractors = [e for e in extractors if e.is_io_bound]
-        self.io_semaphore = asyncio.Semaphore(20)
+        self.io_semaphore = asyncio.Semaphore(max_concurrency)
         
-    async def process_batch(self, fetcher_responses: list[FetcherResponse]) -> list[MergedMetadataResponse]:
+    async def run(self, fetcher_responses: list[FetcherResponse]) -> list[MergedMetadataResponse]:
         """
-        Process multiple FetcherResponses with extractors in parallel.
+        Run the extraction pipeline on a list of FetcherResponse objects.
         
         Args:
             fetcher_responses: List of FetcherResponse objects
@@ -75,12 +78,6 @@ class ExtractionPipeline:
         # Initialize metadata with article_metadata from the FetcherResponse
         base_metadata = dict(response.article_metadata)
         
-        # Add any important fetch-specific metadata (like pdf_path)
-        if response.fetch_metadata and 'pdf_path' in response.fetch_metadata:
-            base_metadata['pdf_path'] = response.fetch_metadata['pdf_path']
-                
-        # Add content_type to metadata
-        base_metadata['content_type'] = response.content_type
         
         # Collect all extractor results
         all_results = []

@@ -47,8 +47,8 @@ class SSRNEnricher(BaseEnricher):
             return True
             
         # Also check the URL directly if domain isn't specified
-        if metadata and "link" in metadata and isinstance(metadata["link"], str):
-            return "papers.ssrn.com" in metadata["link"]
+        if metadata and "url" in metadata and isinstance(metadata["url"], str):
+            return "papers.ssrn.com" in metadata["url"]
             
         return False
     
@@ -72,9 +72,9 @@ class SSRNEnricher(BaseEnricher):
                 ids.append(ssrn_id)
         
         # Extract from URL
-        link = metadata.get("link") or metadata.get("url")
-        if isinstance(link, str):
-            match = re.search(r"abstract[_]?id=(\d+)", link)
+        url = metadata.get("url")
+        if isinstance(url, str):
+            match = re.search(r"abstract[_]?id=(\d+)", url)
             if match:
                 ids.append(match.group(1))
                 

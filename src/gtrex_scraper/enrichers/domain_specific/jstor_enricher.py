@@ -43,8 +43,8 @@ class JSTOREnricher(BaseEnricher):
             return True
             
         # Also check the URL directly if domain isn't specified
-        if metadata and "link" in metadata and isinstance(metadata["link"], str):
-            has_jstor = "jstor.org" in metadata["link"]
+        if metadata and "url" in metadata and isinstance(metadata["url"], str):
+            has_jstor = "jstor.org" in metadata["url"]
             return has_jstor
             
         return False
@@ -59,13 +59,13 @@ class JSTOREnricher(BaseEnricher):
         Returns:
             List[str]: List containing the JSTOR ID or empty list
         """
-        # Try to get it from the link
-        link = metadata.get("link") or metadata.get("url")
-        if not link or not isinstance(link, str):
+        # Try to get it from the url
+        url = metadata.get("url")
+        if not url or not isinstance(url, str):
             return []
             
         # Extract JSTOR ID using regex
-        match = re.search((r'/stable/(?:10\.2307/)?(\d+)$'), link)
+        match = re.search((r'/stable/(?:10\.2307/)?(\d+)$'), url)
         if match:
             return [match.group(1)]
             

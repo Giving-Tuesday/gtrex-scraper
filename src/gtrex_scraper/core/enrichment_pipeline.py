@@ -13,6 +13,7 @@ from gtrex_scraper.core.priorities import (
     PRIORITY_DOMAIN_SPECIFIC,
     PRIORITY_ENHANCED_ABSTRACT,
 )
+from gtrex_scraper.enrichers.enricher_factory import EnricherFactory
 from gtrex_scraper.models import (
     EnricherResponse,
     MergedMetadataResponse,
@@ -30,21 +31,19 @@ class EnrichmentPipeline:
         'JSTOREnricher': ['jstor_id']
     }
     
-    def __init__(self, enrichers):
+    def __init__(self):
         """
-        Initialize the batch enrichment pipeline with a list of enrichers.
-
-        Args:
-            enrichers: A list of enricher instances
+        Initialize the EnrichmentPipeline using the EnricherFactory.
         """
-        self.enrichers = enrichers
+        self.enricher_factory = EnricherFactory()
+        self.enrichers = self.enricher_factory.enrichers
         
-        self.batch_enrichers = [e for e in enrichers if getattr(e, 'MAX_BATCH_SIZE', 1) > 1]
-        self.single_id_enrichers = [e for e in enrichers if getattr(e, 'MAX_BATCH_SIZE', 1) <= 1]
+        self.batch_enrichers = [e for e in self.enrichers if getattr(e, 'MAX_BATCH_SIZE', 1) > 1]
+        self.single_id_enrichers = [e for e in self.enrichers if getattr(e, 'MAX_BATCH_SIZE', 1) <= 1]
     
-    async def process_batch(self, extraction_responses: list[MergedMetadataResponse]) -> list[MergedMetadataResponse]:
+    async def run(self, extraction_responses: list[MergedMetadataResponse]) -> list[MergedMetadataResponse]:
         """
-        Process multiple MergedMetadataResponses with enrichers in parallel.
+        Run the enrichment pipeline on a list of MergedMetadataResponse objects.
         
         Args:
             extraction_responses: List of MergedMetadataResponse objects
