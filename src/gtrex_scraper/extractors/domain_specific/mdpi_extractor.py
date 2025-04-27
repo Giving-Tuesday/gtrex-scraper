@@ -6,7 +6,9 @@ This extractor understands the specific structure of MDPI pages
 and extracts metadata like abstracts and keywords.
 """
 
-from typing import Any, Dict, Optional
+
+from gtrex_scraper.core.priorities import PRIORITY_DOMAIN_SPECIFIC
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 
 from ..base_extractor import BaseExtractor
 
@@ -16,33 +18,34 @@ class MDPIExtractor(BaseExtractor):
     Extracts metadata from MDPI (mdpi.com) article pages.
     MDPI has specific HTML structure for abstracts and keywords.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_DOMAIN_SPECIFIC
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the URL is from mdpi.com and the content contains
         the expected elements.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content or not metadata:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         # Check if domain is from MDPI
-        url = metadata.get("url", "")
-        domain = metadata.get("domain", "")
+        url = fetcher_response.article_metadata.get("url", "")
+        domain = fetcher_response.article_metadata.get("domain", "")
         
         if "mdpi.com" not in domain.lower() and "mdpi.com" not in url.lower():
             return False
             
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
                 
             # Check if we can find the expected elements
             has_abstract = bool(soup.find("meta", {'name': 'dc.description'}))
@@ -52,20 +55,21 @@ class MDPIExtractor(BaseExtractor):
         except Exception:
             return False
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from MDPI article pages.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
                 
             # Extract metadata
             metadata_result = {}
@@ -80,9 +84,10 @@ class MDPIExtractor(BaseExtractor):
             if keyword_metas:
                 metadata_result["tags"] = [tag['content'] for tag in keyword_metas if tag.get('content')]
             
-            return metadata_result
+            return self.create_response(metadata=metadata_result)
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting metadata from mdpi.com {url}: {e}")
-            return None
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting metadata from mdpi.com {url}: {str(e)}"]
+            )

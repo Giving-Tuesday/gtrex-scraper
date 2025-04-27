@@ -6,7 +6,6 @@ Configures logging for the application with consistent formatting and output opt
 
 import logging
 from pathlib import Path
-from typing import Optional
 
 from .utils import PROJECT_DIR
 
@@ -36,7 +35,7 @@ class CustomFormatter(logging.Formatter):
         return super().format(record)
 
 def setup_logger(name: str = __name__, log_level: int = logging.DEBUG, 
-                 log_file: Optional[Path] = DEFAULT_LOG_FILE,
+                 log_file: Path | None = DEFAULT_LOG_FILE,
                  console: bool = False):
     """
     Configure and return a logger with consistent settings.

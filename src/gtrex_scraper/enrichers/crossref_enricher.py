@@ -5,11 +5,11 @@ Enriches metadata using the Crossref API, which provides comprehensive
 academic citation metadata.
 """
 
-import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import quote
 
-from gtrex_scraper.utils.utils import has_value
+from gtrex_scraper.core.priorities import PRIORITY_CROSSREF
+from gtrex_scraper.utils import has_value
 
 from .base_enricher import BaseEnricher
 
@@ -19,22 +19,133 @@ class CrossrefEnricher(BaseEnricher):
     Enriches metadata from the Crossref API, which provides detailed
     information about academic publications based on DOIs.
     """
+    PRIORITY = PRIORITY_CROSSREF
+    BASE_URL = "https://api.crossref.org/works"
+    MAX_BATCH_SIZE = 200
+    PREFERRED_FIELDS = {
+        "date": True,
+        "ISSN": True,
+        "ISBN": True,
+        "volume": True,
+        "issue": True,
+        "start_page": True,
+        "end_page": True,
+        "publisher": True,
+    }
+    TYPE_CROSSREF_TO_ITEMTYPE = {
+        "book-section": "bookSection",
+        "monograph": "book",
+        "report-component": "report",
+        "report": "report",
+        "peer-review": "document",
+        "book-track": "book",
+        "journal-article": "journalArticle",
+        "book-part": "bookSection",
+        "other": "other",
+        "book": "book",
+        "journal-volume": "journalArticle",
+        "book-set": "book",
+        "reference-entry": "encyclopediaArticle",
+        "proceedings-article": "conferencePaper",
+        "journal": "journalArticle",
+        "component": "document",
+        "book-chapter": "bookSection",
+        "proceedings-series": "conferencePaper",
+        "report-series": "report",
+        "proceedings": "conferencePaper",
+        "database": "dataset",
+        "standard": "document",
+        "reference-book": "encyclopediaArticle",
+        "posted-content": "manuscript",
+        "journal-issue": "journalArticle",
+        "dissertation": "thesis",
+        "grant": "document",
+        "dataset": "dataset",
+        "book-series": "book",
+        "edited-book": "book",
+    }
+
     def __init__(self):
         """
         Initialize the Crossref enricher.
         """
         super().__init__()
-        self.base_url = "https://api.crossref.org/works"
-        self.preferred_fields = {
-            "date": True,
-            "ISSN": True,
-            "ISBN": True,
-            "volume": True,
-            "issue": True,
-            "start_page": True,
-            "end_page": True,
-            "publisher": True,
-        }
+
+    def can_enrich(self, metadata: dict[str, Any]) -> bool:
+        """
+        Determines if this enricher can enrich the given metadata.
+        Crossref enrichment requires a DOI.
+
+        Args:
+            metadata: The metadata to check
+
+        Returns:
+            bool: True if this enricher can enrich the metadata, False otherwise
+        """
+        return has_value(metadata.get("doi"))
+
+    def _extract_identifiers(self, metadata: dict[str, Any]) -> list[str]:
+        """
+        Extract DOIs from the metadata.
+        
+        Args:
+            metadata: The metadata to extract from
+            
+        Returns:
+            List[str]: List of DOIs or empty list
+        """
+        return [metadata["doi"]] if isinstance(metadata["doi"], str) else []
+
+    def _build_api_url(self, dois: list[str]) -> str:
+        """
+        Build the Crossref API URL for the given DOIs.
+        
+        Args:
+            dois: List of DOIs to include in the URL
+            
+        Returns:
+            str: The complete URL for the API request
+        """
+        # Normalize DOIs
+        normalized_dois = [self.normalize_doi(doi) for doi in dois]
+        
+        # Use different URL format based on number of DOIs
+        if len(dois) > 10:
+            # For larger batches, use comma-separated format
+            quoted_dois = quote('doi:' + ',doi:'.join(normalized_dois))
+            return f'{self.BASE_URL}?filter={quoted_dois}&rows=1000'
+        else:
+            # For smaller batches, use pipe-separated format
+            quoted_doi = "|".join([f"doi:{doi}" for doi in normalized_dois])
+            return f"{self.BASE_URL}?filter={quoted_doi}"
+    
+    def _parse_api_response(self, response: Any) -> list[dict[str, Any]]:
+        """
+        Parse the Crossref API response into a list of items.
+        
+        Args:
+            response: The API response data
+            
+        Returns:
+            List[Dict[str, Any]]: List of parsed items from the response
+        """
+        if response and "message" in response and "items" in response["message"]:
+            return response["message"]["items"]
+        return []
+    
+    def _extract_id_from_item(self, item: dict[str, Any]) -> str | None:
+        """
+        Extract DOI from a Crossref item.
+        
+        Args:
+            item: Crossref data item
+            
+        Returns:
+            Optional[str]: The extracted DOI or None
+        """
+        if "DOI" in item:
+            return self.normalize_doi(item["DOI"])
+        return None
 
     @staticmethod
     def _extract_identifier_types(identifiers):
@@ -49,145 +160,22 @@ class CrossrefEnricher(BaseEnricher):
 
         return result["print"], result["electronic"]
 
-    def can_enrich(self, metadata: Dict[str, Any]) -> bool:
-        """
-        Determines if this enricher can enrich the given metadata.
-        Crossref enrichment requires a DOI.
-
-        Args:
-            metadata: The metadata to check
-
-        Returns:
-            bool: True if this enricher can enrich the metadata, False otherwise
-        """
-        return has_value(metadata.get("doi"))
-
-    def _extract_identifiers(self, metadata: Dict[str, Any]) -> List[str]:
-        """
-        Extract DOIs from the metadata.
-        
-        Args:
-            metadata: The metadata to extract from
-            
-        Returns:
-            List[str]: List of DOIs or empty list
-        """
-        return [metadata["doi"]] if isinstance(metadata["doi"], str) else []
-
-    async def _fetch_source_data(self, dois: List[str]) -> Optional[List[Dict[str, Any]]]:
-        """
-        Fetch data from Crossref API for the given DOIs.
-
-        Args:
-            dois: List of DOIs to fetch data for
-
-        Returns:
-            Optional[List[Dict[str, Any]]]: List of Crossref data objects or None
-        """
-        if not dois:
-            return None
-
-        # Create a semaphore to limit concurrent requests
-        semaphore = asyncio.Semaphore(3)
-        results = []
-
-        async def fetch_with_backoff(doi: str, max_retries=5, base_delay=1):
-            """Fetch with exponential backoff for rate limiting"""
-            retries = 0
-            while retries <= max_retries:
-                try:
-                    async with semaphore:
-                        # Build the URL with the DOI
-                        quoted_doi = quote(f"doi:{doi}")
-                        url = f"{self.base_url}?filter={quoted_doi}"
-
-                        # Make the request
-                        data = await self._fetch_data(url)
-                        if data and "message" in data and "items" in data["message"]:
-                            return data["message"]["items"]
-                        
-                        return []
-
-                except Exception as e:
-                    delay = base_delay * (2**retries)
-                    print(
-                        f"Error fetching from Crossref: {str(e)}. Retrying after {delay} seconds..."
-                    )
-                    await asyncio.sleep(delay)
-                    retries += 1
-
-            print(f"Failed to fetch from Crossref after {max_retries} retries")
-            return []
-
-        # Process DOIs with delays between batches
-        for i in range(0, len(dois), 10):
-            batch_dois = dois[i : i + 10]
-
-            # Add a small delay between batch creations to avoid overwhelming the API
-            if i > 0:
-                await asyncio.sleep(1)
-
-            batch_results = await asyncio.gather(
-                *[fetch_with_backoff(doi) for doi in batch_dois]
-            )
-            for batch_result in batch_results:
-                results.extend(batch_result)
-
-            # Add a delay after processing each batch
-            await asyncio.sleep(2)
-
-        return results if results else None
-
-    def _transform_to_metadata(self, crossref_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _transform_to_metadata(self, api_data: list[dict[str, Any]]) -> dict[str, Any]:
         """
         Transform Crossref data to standard metadata format.
 
         Args:
-            crossref_data: The Crossref data
+            api_data: The data from the Crossref API
 
         Returns:
-            Dict[str, Any]: A dictionary containing transformed metadata fields
+            Dict[str, Any]: The transformed metadata
         """
-        if not crossref_data or len(crossref_data) == 0:
+        if not api_data or len(api_data) == 0:
             return {}
             
         # Use the first result
-        data = crossref_data[0]
+        data = api_data[0]
         metadata = {}
-
-        # Map Crossref types to standard item types
-        type_crossref_to_itemType = {
-            "book-section": "bookSection",
-            "monograph": "book",
-            "report-component": "report",
-            "report": "report",
-            "peer-review": "document",
-            "book-track": "book",
-            "journal-article": "journalArticle",
-            "book-part": "bookSection",
-            "other": "other",
-            "book": "book",
-            "journal-volume": "journalArticle",
-            "book-set": "book",
-            "reference-entry": "encyclopediaArticle",
-            "proceedings-article": "conferencePaper",
-            "journal": "journalArticle",
-            "component": "document",
-            "book-chapter": "bookSection",
-            "proceedings-series": "conferencePaper",
-            "report-series": "report",
-            "proceedings": "conferencePaper",
-            "database": "dataset",
-            "standard": "document",
-            "reference-book": "encyclopediaArticle",
-            "posted-content": "manuscript",
-            "journal-issue": "journalArticle",
-            "dissertation": "thesis",
-            "grant": "document",
-            "dataset": "dataset",
-            "book-series": "book",
-            "edited-book": "book",
-        }
 
         # Extract title
         if "title" in data and data["title"]:
@@ -203,7 +191,7 @@ class CrossrefEnricher(BaseEnricher):
 
         # Extract publication type
         if "type" in data:
-            item_type = type_crossref_to_itemType.get(
+            item_type = self.TYPE_CROSSREF_TO_ITEMTYPE.get(
                 data["type"], data["type"]
             )
             metadata["itemType"] = item_type

@@ -5,7 +5,7 @@ Creates and manages enricher instances for different metadata enrichment sources
 This allows dynamic loading of enrichers based on metadata characteristics.
 """
 
-from typing import Any, Dict, List
+from typing import Any
 
 from .base_enricher import BaseEnricher
 from .crossref_enricher import CrossrefEnricher
@@ -22,22 +22,19 @@ class EnricherFactory:
         Initialize the enricher factory with an empty list of enrichers.
         Then register all standard enrichers.
         """
-        self.enrichers: List[BaseEnricher] = []
+        self.enrichers: list[BaseEnricher] = []
         
-        # Auto-register known enrichers on initialization
         self._register_known_enrichers()
 
     def _register_known_enrichers(self):
         """
         Register the standard enrichers that are always available.
         """
-        # Register JSTOR and SSRN first (highest priority among enrichers)
         self.register_enricher(JSTOREnricher())
         self.register_enricher(SSRNEnricher())
         
-        # Register other enrichers
         self.register_enricher(OpenAlexEnricher())
-        self.register_enricher(CrossrefEnricher())  # Lowest priority        
+        self.register_enricher(CrossrefEnricher())
 
         
     def register_enricher(self, enricher: BaseEnricher) -> None:
@@ -49,7 +46,7 @@ class EnricherFactory:
         """
         self.enrichers.append(enricher)
         
-    def get_all_enrichers(self) -> List[BaseEnricher]:
+    def get_all_enrichers(self) -> list[BaseEnricher]:
         """
         Get all registered enrichers.
         
@@ -58,7 +55,7 @@ class EnricherFactory:
         """
         return self.enrichers
         
-    def create_enrichers(self, metadata: Dict[str, Any]) -> List[BaseEnricher]:
+    def create_enrichers(self, metadata: dict[str, Any]) -> list[BaseEnricher]:
         """
         Create a list of appropriate enrichers for the given metadata.
         

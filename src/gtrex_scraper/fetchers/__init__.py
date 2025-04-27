@@ -10,7 +10,6 @@ Key Components:
 - HttpFetcher: Fetches content via standard HTTP requests
 - PlaywrightFetcher: Fetches content using Playwright for JavaScript-heavy sites
 - CurlFetcher: Fetches content using [curl_cffi](https://github.com/lexiforest/curl_cffi)
-- PdfFetcher: Specialized fetcher for PDF documents
 - FallbackFetcher: Tries multiple fetchers in sequence until one succeeds
 - FetcherFactory: Creates appropriate fetcher instances based on content type
 """
@@ -20,7 +19,6 @@ from .curl_fetcher import CurlFetcher
 from .fallback_fetcher import FallbackFetcher
 from .fetcher_factory import FetcherFactory
 from .http_fetcher import HttpFetcher
-# from .pdf_fetcher import PdfFetcher 
 from .playwright_fetcher import PlaywrightFetcher
 
 __all__ = [
@@ -28,7 +26,6 @@ __all__ = [
     "HttpFetcher",
     "PlaywrightFetcher",
     "CurlFetcher",
-    # "PdfFetcher",
     "FallbackFetcher",
     "FetcherFactory"
 ]

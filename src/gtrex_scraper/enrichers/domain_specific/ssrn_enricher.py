@@ -6,9 +6,12 @@ This enricher is particularly useful for academic papers hosted on SSRN.
 """
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any
 
 import pandas as pd
+
+from gtrex_scraper.core.priorities import PRIORITY_SSRN
+from gtrex_scraper.utils import has_value
 
 from ..base_enricher import BaseEnricher
 
@@ -18,15 +21,17 @@ class SSRNEnricher(BaseEnricher):
     Enriches metadata for SSRN papers by extracting information
     from the SSRN API.
     """
-
+    PRIORITY = PRIORITY_SSRN
+    BASE_URL = "https://api.ssrn.com/papers/v1/papers/"
+    MAX_BATCH_SIZE = 1  # SSRN can only process one request at a time
+    
     def __init__(self):
         """
         Initialize the SSRN enricher.
         """
         super().__init__()
-        self.base_url = "https://api.ssrn.com/papers/v1/papers/"
         
-    def can_enrich(self, metadata: Dict[str, Any]) -> bool:
+    def can_enrich(self, metadata: dict[str, Any]) -> bool:
         """
         Determines if this enricher can enrich the given metadata.
         SSRN enrichment requires a papers.ssrn.com domain and an accessible URL.
@@ -47,7 +52,7 @@ class SSRNEnricher(BaseEnricher):
             
         return False
     
-    def _extract_identifiers(self, metadata: Dict[str, Any]) -> Optional[str]:
+    def _extract_identifiers(self, metadata: dict[str, Any]) -> list[str]:
         """
         Extract the SSRN paper ID from the metadata.
         
@@ -55,43 +60,100 @@ class SSRNEnricher(BaseEnricher):
             metadata: The metadata to extract from
             
         Returns:
-            Optional[str]: The SSRN paper ID or None
+            List[str]: List containing the SSRN paper ID or empty list
         """
-        # Try to get it from the link
+        ids = []
+        
+        # Extract from DOI
+        if 'doi' in metadata and has_value(metadata['doi']):
+            doi = metadata['doi']
+            if isinstance(doi, str) and doi.startswith('10.2139/ssrn.'):
+                ssrn_id = doi.replace('10.2139/ssrn.', '')
+                ids.append(ssrn_id)
+        
+        # Extract from URL
         link = metadata.get("link") or metadata.get("url")
-        if not link or not isinstance(link, str):
-            return None
-            
-        # Extract SSRN paper ID using regex
-        match = re.search(r"abstract[_]?id=(\d+)", link)
-        if match:
-            return match.group(1)
-            
-        return None
+        if isinstance(link, str):
+            match = re.search(r"abstract[_]?id=(\d+)", link)
+            if match:
+                ids.append(match.group(1))
+                
+        return ids
     
-    async def _fetch_source_data(self, paper_id: str) -> Optional[Dict[str, Any]]:
+    def _build_api_url(self, paper_ids: list[str]) -> str:
         """
-        Fetch data from SSRN API for the given paper ID.
+        Build the SSRN API URL for the given paper IDs.
         
         Args:
-            paper_id: The SSRN paper ID to fetch data for
+            paper_ids: List of paper IDs to include in the URL
             
         Returns:
-            Optional[Dict[str, Any]]: The SSRN data or None
+            str: The complete URL for the API request
         """
-        url = f"{self.base_url}{paper_id}"
-        return await self._fetch_data(url)
+        # SSRN API only supports one paper ID at a time
+        # We'll use the first ID in the list
+        if not paper_ids:
+            return ""
+            
+        return f"{self.BASE_URL}{paper_ids[0]}"
     
-    def _transform_to_metadata(self, ssrn_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _parse_api_response(self, response: Any) -> list[dict[str, Any]]:
+        """
+        Parse the SSRN API response into a list of items.
+        
+        Args:
+            response: The API response data
+            
+        Returns:
+            List[Dict[str, Any]]: List containing the response or empty list
+        """
+        # SSRN API returns a single item, not a list
+        return [response] if response else []
+    
+    def _extract_id_from_item(self, item: dict[str, Any]) -> str | None:
+        """
+        Extract paper ID from SSRN data item.
+        
+        Args:
+            item: SSRN data item
+            
+        Returns:
+            Optional[str]: The extracted paper ID or None
+        """
+        if item and "id" in item:
+            return str(item["id"])
+        return None
+    
+    async def fetch_data(self, identifiers, use_cache=True):
+        """
+        Fetch data for the given paper IDs.
+        
+        SSRN can only process one request at a time, so we handle each ID sequentially.
+        
+        Args:
+            identifiers: Single paper ID or list of paper IDs
+            use_cache: Whether to check the cache before fetching
+            
+        Returns:
+            List[Dict[str, Any]]: List of data items from the source
+        """
+        return await self._sequential_fetch_data(identifiers, use_cache, delay=0.5, use_proxy=True)    
+    
+    def _transform_to_metadata(self, api_data: list[dict[str, Any]]) -> dict[str, Any]:
         """
         Transform SSRN data to standard metadata format.
         
         Args:
-            ssrn_data: The SSRN data
+            api_data: The data from the SSRN API
             
         Returns:
-            Dict[str, Any]: A dictionary containing transformed metadata fields
+            Dict[str, Any]: The transformed metadata
         """
+        if not api_data or len(api_data) == 0:
+            return {}
+            
+        # Use the first result
+        ssrn_data = api_data[0]
         metadata = {}
         
         # Extract abstract

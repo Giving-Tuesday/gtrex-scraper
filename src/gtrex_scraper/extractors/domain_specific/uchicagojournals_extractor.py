@@ -6,7 +6,9 @@ This extractor understands the specific structure of UChicago Journals pages
 and extracts metadata like abstracts and keywords.
 """
 
-from typing import Any, Dict, Optional
+
+from gtrex_scraper.core.priorities import PRIORITY_DOMAIN_SPECIFIC
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 
 from ..base_extractor import BaseExtractor
 
@@ -16,40 +18,34 @@ class UChicagoJournalsExtractor(BaseExtractor):
     Extracts metadata from University of Chicago Journals (journals.uchicago.edu) article pages.
     UChicago Journals has specific HTML structure for abstracts and keywords which this extractor targets.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_DOMAIN_SPECIFIC
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the domain is from journals.uchicago.edu and the content contains
         the expected elements.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content or not metadata:
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
-        # Check if domain is from journals.uchicago.edu
-        url = metadata.get("url", "")
-        domain = metadata.get("domain", "")
+        url = fetcher_response.article_metadata.get("url", "")
+        domain = fetcher_response.article_metadata.get("domain", "")
         
         if "journals.uchicago.edu" not in domain.lower() and "journals.uchicago.edu" not in url.lower():
             return False
-            
-        try:
-            # Use the BeautifulSoup object directly
-            soup = content
-                
-            # Check if we can find the expected elements
-            return bool(soup.find("div", class_='abstractSection') or soup.find('meta', {'name': 'dc.Subject'}))
-        except Exception:
-            return False
+        
+        return bool(soup.find("div", class_='abstractSection') or soup.find('meta', {'name': 'dc.Subject'}))
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from University of Chicago Journals article pages.
         
@@ -61,9 +57,7 @@ class UChicagoJournalsExtractor(BaseExtractor):
             Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
-            
+            soup = fetcher_response.soup
             # Initialize metadata dictionary
             extracted_metadata = {}
             
@@ -78,9 +72,8 @@ class UChicagoJournalsExtractor(BaseExtractor):
                 # Split by "; " as specified in the reference
                 extracted_metadata["tags"] = keywords_meta['content'].split('; ')
             
-            return extracted_metadata
+            return self.create_response(metadata=extracted_metadata)
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting metadata from journals.uchicago.edu {url}: {e}")
-            return None
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(errors=[f"Extraction failed for {url}: {str(e)}"])
+        

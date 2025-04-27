@@ -4,13 +4,14 @@ Extracts metadata from HTML meta tags using a standardized mapping.
 import html
 import re
 from collections import defaultdict
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pandas as pd
 from bs4 import BeautifulSoup
 
-from gtrex_scraper.utils import normalize
-from gtrex_scraper.utils.utils import compare_text_similarity
+from gtrex_scraper.core.priorities import PRIORITY_METATAG
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
+from gtrex_scraper.utils import compare_text_similarity, normalize
 
 from .base_extractor import BaseExtractor
 
@@ -19,6 +20,8 @@ class MetatagExtractor(BaseExtractor):
     """
     Implements extraction logic for HTML meta tags with priority-based field mapping.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_METATAG
     # Mapping of metadata fields to their corresponding meta tag names
     TAG_MAP = {
         "title": ["citation_title", "dc.title", "dcterms.title", "bepress_citation_title", "eprints.title", "og:title"],
@@ -43,7 +46,7 @@ class MetatagExtractor(BaseExtractor):
     }
     
     @staticmethod
-    def _deduplicate_by_substring(values: List[str], keep_longest: bool = True) -> List[str]:
+    def _deduplicate_by_substring(values: list[str], keep_longest: bool = True) -> list[str]:
         """
         Deduplicate a list of strings by removing values that are substrings of other values.
         Uses normalized strings for comparison but returns original strings.
@@ -75,7 +78,7 @@ class MetatagExtractor(BaseExtractor):
         return to_keep
     
     @staticmethod
-    def _deduplicate_by_similarity(values: List[str], threshold: float = 0.9, keep_longest: bool = True) -> List[str]:
+    def _deduplicate_by_similarity(values: list[str], threshold: float = 0.9, keep_longest: bool = True) -> list[str]:
         """
         Deduplicate a list of strings by removing values that are similar based on Levenshtein ratio.
         
@@ -97,7 +100,7 @@ class MetatagExtractor(BaseExtractor):
         sorted_values = sorted(values, key=lambda s: len(original_to_normalized[s]), reverse=keep_longest)
         
         to_keep = []
-        for i, current in enumerate(sorted_values):
+        for _, current in enumerate(sorted_values):
             normalized_current = original_to_normalized[current]
             
             # Check if current string is similar to any string we've already decided to keep
@@ -155,44 +158,44 @@ class MetatagExtractor(BaseExtractor):
         """
         self.collect_all = collect_all
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the content is HTML and contains meta tags.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
                 
             # Check if there are meta tags in the content
             return bool(soup.find_all('meta'))
         except Exception:
             return False
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from HTML meta tags.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
                 
             meta_tags = soup.find_all('meta')
             
@@ -211,14 +214,15 @@ class MetatagExtractor(BaseExtractor):
                             
                     metadata[key] = deduplicated[0] if len(deduplicated) == 1 else deduplicated
             
-            return metadata
+            return self.create_response(metadata=metadata)
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting metadata from {url}: {e}")
-            return None
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting metadata from {url}: {str(e)}"]
+            )
     
-    def _extract_from_meta_tags(self, meta_tags: List) -> Dict[str, Any]:
+    def _extract_from_meta_tags(self, meta_tags: list) -> dict[str, Any]:
         """
         Extract metadata from meta tags.
         
@@ -314,7 +318,7 @@ class MetatagExtractor(BaseExtractor):
         
         return dict(metadata)
     
-    def _process_field_values(self, field: str, values: List[str]) -> List[str]:
+    def _process_field_values(self, field: str, values: list[str]) -> list[str]:
         """
         Process values based on field type.
         
@@ -361,7 +365,7 @@ class MetatagExtractor(BaseExtractor):
             
         return processed_values
     
-    def _parse_author(self, author_str: str) -> Dict[str, str]:
+    def _parse_author(self, author_str: str) -> dict[str, str]:
         """
         Parse author string into structured format.
         
@@ -397,5 +401,3 @@ class MetatagExtractor(BaseExtractor):
             return iso
         else:
             return date_str
-        
-

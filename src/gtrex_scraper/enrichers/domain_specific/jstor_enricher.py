@@ -6,7 +6,9 @@ This enricher is particularly useful for academic articles hosted on JSTOR.
 """
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any
+
+from gtrex_scraper.core.priorities import PRIORITY_JSTOR
 
 from ..base_enricher import BaseEnricher
 
@@ -16,15 +18,17 @@ class JSTOREnricher(BaseEnricher):
     Enriches metadata for JSTOR articles by extracting information
     from the JSTOR access-delivery-service API.
     """
+    PRIORITY = PRIORITY_JSTOR
+    BASE_URL = "https://www.jstor.org/access-delivery-service/get-turnaway-data/"
+    MAX_BATCH_SIZE = 1  # JSTOR API only supports one ID at a time
     
     def __init__(self):
         """
         Initialize the JSTOR enricher.
         """
         super().__init__()
-        self.base_url = "https://www.jstor.org/access-delivery-service/get-turnaway-data/"
         
-    def can_enrich(self, metadata: Dict[str, Any]) -> bool:
+    def can_enrich(self, metadata: dict[str, Any]) -> bool:
         """
         Determines if this enricher can enrich the given metadata.
         JSTOR enrichment requires a jstor.org domain and an accessible URL.
@@ -45,7 +49,7 @@ class JSTOREnricher(BaseEnricher):
             
         return False
     
-    def _extract_identifiers(self, metadata: Dict[str, Any]) -> Optional[str]:
+    def _extract_identifiers(self, metadata: dict[str, Any]) -> list[str]:
         """
         Extract the JSTOR ID from the metadata.
         
@@ -53,52 +57,101 @@ class JSTOREnricher(BaseEnricher):
             metadata: The metadata to extract from
             
         Returns:
-            Optional[str]: The JSTOR ID or None
+            List[str]: List containing the JSTOR ID or empty list
         """
         # Try to get it from the link
         link = metadata.get("link") or metadata.get("url")
         if not link or not isinstance(link, str):
-            return None
+            return []
             
         # Extract JSTOR ID using regex
         match = re.search((r'/stable/(?:10\.2307/)?(\d+)$'), link)
         if match:
-            return match.group(1)
+            return [match.group(1)]
             
-        return None
+        return []
     
-    async def _fetch_source_data(self, jstor_id: str) -> Optional[Dict[str, Any]]:
+    def _build_api_url(self, jstor_ids: list[str]) -> str:
         """
-        Fetch data from JSTOR for the given ID.
+        Build the JSTOR API URL for the given IDs.
         
         Args:
-            jstor_id: The JSTOR ID to fetch data for
+            jstor_ids: List of JSTOR IDs to include in the URL
             
         Returns:
-            Optional[Dict[str, Any]]: The JSTOR data or None
+            str: The complete URL for the API request
         """
-        url = f"{self.base_url}{jstor_id}"
-        data = await self._fetch_data(url)
-        
-        if data:
-            return {
-                **data.get('contentData', {}),
-                **data.get('appendixData', {}),
-                'jstorId': jstor_id
-            }
-        
-        return None
+        # JSTOR API only supports one ID at a time
+        # We'll use the first ID in the list
+        if not jstor_ids:
+            return ""
+            
+        return f"{self.BASE_URL}{jstor_ids[0]}"
     
-    def _transform_to_metadata(self, jstor_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _parse_api_response(self, response: Any) -> list[dict[str, Any]]:
+        """
+        Parse the JSTOR API response into a list of items.
+        
+        Args:
+            response: The API response data
+            
+        Returns:
+            List[Dict[str, Any]]: List containing the processed response or empty list
+        """
+        if not response:
+            return []
+            
+        # Process the response to combine relevant data
+        processed_data = {
+            **response.get('contentData', {}),
+            **response.get('appendixData', {}),
+            'jstorId': response.get('jstorId', '')
+        }
+        
+        return [processed_data] if processed_data else []
+    
+    def _extract_id_from_item(self, item: dict[str, Any]) -> str | None:
+        """
+        Extract JSTOR ID from a data item.
+        
+        Args:
+            item: JSTOR data item
+            
+        Returns:
+            Optional[str]: The extracted JSTOR ID or None
+        """
+        return item.get('jstorId')
+    
+    async def fetch_data(self, identifiers, use_cache=True):
+        """
+        Fetch data for the given JSTOR IDs.
+        
+        JSTOR can only process one request at a time, so we handle each ID sequentially.
+        
+        Args:
+            identifiers: Single JSTOR ID or list of JSTOR IDs
+            use_cache: Whether to check the cache before fetching
+            
+        Returns:
+            List[Dict[str, Any]]: List of data items from the source
+        """
+        return await self._sequential_fetch_data(identifiers, use_cache, delay=0.5, use_proxy=True)
+        
+    def _transform_to_metadata(self, api_data: list[dict[str, Any]]) -> dict[str, Any]:
         """
         Transform JSTOR data to standard metadata format.
         
         Args:
-            jstor_data: The JSTOR data
+            api_data: The data from the JSTOR API
             
         Returns:
-            Dict[str, Any]: A dictionary containing transformed metadata fields
+            Dict[str, Any]: The transformed metadata
         """
+        if not api_data or len(api_data) == 0:
+            return {}
+            
+        # Use the first result
+        jstor_data = api_data[0]
         metadata = {}
         
         # Extract abstract by concatenating abstract paragraphs

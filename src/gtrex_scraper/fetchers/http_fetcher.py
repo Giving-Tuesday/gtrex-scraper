@@ -6,7 +6,11 @@ Fetches HTML or other text-based content via standard HTTP requests.
 
 import httpx
 
+from ..models import FetcherResponse
+from ..utils import setup_logger
 from .base_fetcher import BaseFetcher
+
+logger = setup_logger(name=__name__)
 
 
 class HttpFetcher(BaseFetcher):
@@ -28,39 +32,53 @@ class HttpFetcher(BaseFetcher):
         url = article_info.get("url", "")
         return bool(url)
 
-    async def fetch(self, url: str):
+    async def fetch(self, article_metadata: dict) -> FetcherResponse:
         """
         Use httpx to fetch the content at the specified URL.
-        Returns the response text if successful, or an empty string on error.
-        
-        Args:
-            url: The URL to fetch
-            
-        Returns:
-            str: The fetched content as text, or empty string on failure
         """
+        # Extract URL from metadata
+        url = article_metadata.get("url", "")
+        if not url:
+            return self.create_response(
+                content_type="error",
+                article_metadata=article_metadata,
+                errors=["No URL provided in metadata"]
+            )
+        
         try:
             headers = self.get_headers_for_url(url)
             
             async with httpx.AsyncClient(follow_redirects=True) as client:
                 resp = await client.get(url, headers=headers, timeout=30.0)
+            
                 if resp.status_code == 200:
-                    content = resp.text
-                    if content and len(content) > 500:  # Basic check for meaningful content
-                        return content
-                    else:
-                        from ..utils.logging_setup import setup_logger
-                        logger = setup_logger(name=__name__)
-                        logger.warning(f"HttpFetcher: Got 200 response but content too short ({len(content) if content else 0} bytes)")
+                    # Create a FetcherResponse with dual metadata
+                    fetcher_response = self.create_response(
+                        content_type=resp.headers.get('Content-Type','Unknown'),
+                        content=resp.content,
+                        text=resp.text,
+                        fetch_metadata={
+                            "status_code": resp.status_code,
+                            "headers": dict(resp.headers),
+                            "url": str(resp.url)
+                        },
+                        article_metadata=article_metadata
+                    )
+                    
+                    # Handle PDF download if needed
+                    return await self.handle_pdf_download(fetcher_response, url, article_metadata)
                 else:
-                    from ..utils.logging_setup import setup_logger
-                    logger = setup_logger(name=__name__)
-                    logger.warning(f"HttpFetcher: Got non-200 status code: {resp.status_code} for {url}")
-                
-                # Return empty string for any failure case
-                return ""
+                    logger.warning(f"Got non-200 status code: {resp.status_code} for {url}")
+                    return self.create_response(
+                        content_type="error",
+                        article_metadata=article_metadata,
+                        fetch_metadata={"status_code": resp.status_code},
+                        errors=[f"Non-200 status code: {resp.status_code}"]
+                    )
         except Exception as e:
-            from ..utils.logging_setup import setup_logger
-            logger = setup_logger(name=__name__)
-            logger.error(f"HttpFetcher: Error fetching {url}: {str(e)}")
-            return ""
+            logger.error(f"Error fetching {url}: {str(e)}")
+            return self.create_response(
+                content_type="error",
+                article_metadata=article_metadata,
+                errors=[str(e)]
+            )

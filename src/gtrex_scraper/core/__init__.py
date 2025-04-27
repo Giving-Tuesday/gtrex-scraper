@@ -12,21 +12,35 @@ Key Components:
 - Priorities: Defines priority levels for different metadata sources
 """
 
-from .metadata_service import MetadataService
-from .extraction_pipeline import ExtractionPipeline
 from .enrichment_pipeline import EnrichmentPipeline
-from .priorities import *
+from .extraction_pipeline import ExtractionPipeline
+from .metadata_service import MetadataService
+from .priorities import (
+    PRIORITY_ADOBE,
+    PRIORITY_CROSSREF,
+    PRIORITY_DOMAIN_SPECIFIC,
+    PRIORITY_ENHANCED_ABSTRACT,
+    PRIORITY_JSONLD,
+    PRIORITY_JSTOR,
+    PRIORITY_METATAG,
+    PRIORITY_OPENALEX,
+    PRIORITY_OTHER_EXTRACTORS,
+    PRIORITY_SSRN,
+    PRIORITY_ZOTERO,
+)
 
 __all__ = [
     "MetadataService",
     "ExtractionPipeline", 
     "EnrichmentPipeline",
     "PRIORITY_DOMAIN_SPECIFIC",
-    "PRIORITY_JSTOR_SSRN",
+    "PRIORITY_JSTOR",
+    "PRIORITY_SSRN",
     "PRIORITY_ZOTERO",
     "PRIORITY_JSONLD",
     "PRIORITY_METATAG",
     "PRIORITY_ADOBE",
+    "PRIORITY_ENHANCED_ABSTRACT",
     "PRIORITY_OTHER_EXTRACTORS",
     "PRIORITY_OPENALEX",
     "PRIORITY_CROSSREF"

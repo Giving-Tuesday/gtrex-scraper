@@ -5,8 +5,9 @@ Creates appropriate extractor instances for different content types.
 This factory initializes and returns all available extractors to be used by the metadata pipeline.
 """
 
-from typing import Any, Dict, List
+from typing import Any
 
+from ..utils import extract_domain
 from .adobe_digital_data_extractor import AdobeDigitalDataExtractor
 from .base_extractor import BaseExtractor
 from .datalayer_extractor import DataLayerExtractor
@@ -14,8 +15,8 @@ from .domain_specific import (
     AOMJournalsExtractor,
     BristolUniversityPressExtractor,
     DeGruyterExtractor,
-    EmeraldExtractor,
     EbscoHostExtractor,
+    EmeraldExtractor,
     FrontiersExtractor,
     GuilfordJournalsExtractor,
     HealthAffairsExtractor,
@@ -34,8 +35,10 @@ from .domain_specific import (
     WileyExtractor,
 )
 from .enhanced_abstract_extractor import EnhancedAbstractExtractor
+from .google_scholar_cache_extractor import GoogleScholarCacheExtractor
 from .jsonld_extractor import JsonLdExtractor
 from .metatag_extractor import MetatagExtractor
+from .pdf_extractor import PDFExtractor
 from .zotero_extractor import ZoteroExtractor
 
 
@@ -44,8 +47,8 @@ class ExtractorFactory:
         """
         Initialize the extractor factory with empty lists for general and domain-specific extractors.
         """
-        self.extractors: List[BaseExtractor] = []
-        self.domain_extractors: Dict[str, BaseExtractor] = {}
+        self.extractors: list[BaseExtractor] = []
+        self.domain_extractors: dict[str, BaseExtractor] = {}
         
         # Auto-register known extractors on initialization
         self._register_known_extractors()
@@ -77,6 +80,7 @@ class ExtractorFactory:
         self.register_domain_extractor("search.proquest.com", ProQuestExtractor())
         self.register_domain_extractor("search.informit.org", InformitExtractor())
         self.register_domain_extractor("search.ebscohost.com", EbscoHostExtractor())
+        
 
         
 
@@ -86,6 +90,8 @@ class ExtractorFactory:
         self.register_extractor(JsonLdExtractor())
         self.register_extractor(DataLayerExtractor())
         self.register_extractor(AdobeDigitalDataExtractor())
+        self.register_extractor(GoogleScholarCacheExtractor())
+        self.register_extractor(PDFExtractor())
         self.register_extractor(EnhancedAbstractExtractor())  # Lowest priority - runs as fallback
     def register_extractor(self, extractor: BaseExtractor) -> None:
         """
@@ -106,7 +112,7 @@ class ExtractorFactory:
         """
         self.domain_extractors[domain] = extractor
         
-    def create_extractors(self) -> List[BaseExtractor]:
+    def create_extractors(self) -> list[BaseExtractor]:
         """
         Returns all registered extractors to be used by the metadata pipeline.
         
@@ -118,7 +124,7 @@ class ExtractorFactory:
         all_extractors = list(self.domain_extractors.values()) + self.extractors
         return all_extractors
     
-    def get_extractors_for_content(self, content: Any, metadata: Dict[str, Any]) -> List[BaseExtractor]:
+    def get_extractors_for_content(self, content: Any, metadata: dict[str, Any]) -> list[BaseExtractor]:
         """
         Get a list of appropriate extractors for the given content,
         prioritizing domain-specific extractors over general ones.
@@ -136,7 +142,7 @@ class ExtractorFactory:
         url = metadata.get("url", "")
         
         # Check if we have a domain-specific extractor for this URL
-        domain = self._extract_domain(url)
+        domain = extract_domain(url)
         if domain in self.domain_extractors:
             domain_extractor = self.domain_extractors[domain]
             if domain_extractor.can_extract(content, metadata):
@@ -148,17 +154,3 @@ class ExtractorFactory:
                 extractors.append(extractor)
                 
         return extractors
-    
-    def _extract_domain(self, url: str) -> str:
-        """
-        Extract the domain from a URL.
-        
-        Args:
-            url: A URL string
-            
-        Returns:
-            str: The domain name
-        """
-        # Import here to avoid circular imports
-        from ..utils.utils import extract_domain
-        return extract_domain(url)

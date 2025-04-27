@@ -6,10 +6,12 @@ An extractor that improves abstract metadata by either:
 2. Enhancing truncated abstracts found by other extractors
 """
 import re
-import unicodedata
-from typing import Any, Dict, Optional
 
-from ..utils.logging_setup import setup_logger
+from gtrex_scraper.core.priorities import PRIORITY_ENHANCED_ABSTRACT
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
+from gtrex_scraper.utils import has_value, is_empty_or_nan
+
+from ..utils import normalize, setup_logger
 from .base_extractor import BaseExtractor
 
 logger = setup_logger(name=__name__)
@@ -23,52 +25,39 @@ class EnhancedAbstractExtractor(BaseExtractor):
     This extractor should typically run late in the pipeline to enhance
     results from other extractors.
     """
-    
+    IO_BOUND = False
+    PRIORITY = PRIORITY_ENHANCED_ABSTRACT
     # Length threshold for considering an abstract potentially truncated
     TRUNCATION_THRESHOLD = 250
     
     # Markers that indicate a truncated abstract
     TRUNCATION_MARKERS = ['...', '…', '....', '. . .', '[...]']
     
-    @staticmethod
-    def normalize_text(text):
-        """
-        Normalize text by removing extra whitespace and standardizing characters.
-        
-        Args:
-            text: The text to normalize
-            
-        Returns:
-            str: Normalized text
-        """
-        if not text:
-            return ""
-        return ' '.join(unicodedata.normalize('NFKC', str(text)).split())
-    
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Can extract if either:
         1. There's a description but no abstractNote
         2. There's an abstractNote that seems truncated
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'description' and 'abstractNote'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if content is None or not metadata:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if soup is None or not fetcher_response.article_metadata:
             return False
             
-        description = metadata.get('description')
-        abstract = metadata.get('abstractNote')
+        description = fetcher_response.article_metadata.get('description')
+        abstract = fetcher_response.article_metadata.get('abstractNote')
 
         if isinstance(abstract, list):
             abstract = ' '.join(abstract)
         
         # Case 1: We have a description but no abstract
-        if description and not abstract:
+        if has_value(description) and is_empty_or_nan(abstract):
             return True
             
         # Case 2: We have an abstract that might be truncated
@@ -78,58 +67,62 @@ class EnhancedAbstractExtractor(BaseExtractor):
                 return True
                 
             # Or if it's the same as description (which is often truncated in Google Scholar)
-            if description and self.normalize_text(abstract) == self.normalize_text(description):
+            if has_value(description) and normalize(abstract) == normalize(description):
                 return True
                 
         return False
     
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
+        """
+        Extract enhanced abstract metadata.
+        
+        Args:
+            fetcher_response: The response of the fetcher that obtained this data
+            
+        Returns:
+            ExtractorResponse: A standardized response object with extracted metadata
+        """
         try:
+            # Get the soup object from the fetcher response
+            content = fetcher_response.soup
+            if not content:
+                return self.create_response(errors=["No HTML content available"])
             # Initialize result
             result = {}
             
+            # Try the "hail mary" approach first as a fallback
+            fallback_abstract = None
+            if content:
+                if abstract_div := content.find(['div','p','section'],class_=re.compile("abstract", flags=re.IGNORECASE)):
+                    fallback_abstract = {'abstractNote': abstract_div.get_text(strip=True)}
+                    logger.info(f"Fallback abstract found using 'hail mary' approach: {len(fallback_abstract['abstractNote'])} chars")
+            
             # Get search pattern text (preferably description, fallback to abstract)
-            search_text = metadata.get('description') or metadata.get('abstractNote')
-            if not search_text:
-                return None
+            search_text = fetcher_response.article_metadata.get('description') or fetcher_response.article_metadata.get('abstractNote')
+            if is_empty_or_nan(search_text):
+                return self.create_response(metadata=fallback_abstract) if fallback_abstract else self.create_response(errors=["No search text available"])
                 
-            # Normalize the search text
-            normalized_search = self.normalize_text(search_text)
-            
-            # Split by ellipsis and other truncation markers
-            split_patterns = []
+
+            split_patterns = [search_text]
             for marker in self.TRUNCATION_MARKERS:
-                if marker in normalized_search:
-                    # Split by the marker and filter out empty strings
-                    parts = [part.strip() for part in normalized_search.split(marker) if part.strip()]
-                    if parts:
-                        split_patterns.extend(parts)
-                        break
-            
-            # If no splits were found, use the original text
-            if not split_patterns:
-                split_patterns = [normalized_search.strip()]
-            
-            # Remove any truncation markers from the individual patterns
-            clean_patterns = []
-            for pattern in split_patterns:
-                clean_pattern = pattern
-                for marker in self.TRUNCATION_MARKERS:
-                    clean_pattern = clean_pattern.replace(marker, '')
-                clean_pattern = clean_pattern.strip()
-                if clean_pattern:  # Only add non-empty patterns
-                    clean_patterns.append(clean_pattern)
-            
+                new_patterns = []
+                for text in split_patterns:
+                    if marker in text:
+                        new_parts = [part.strip() for part in text.split(marker) if part.strip()]
+                        new_patterns.extend(new_parts)
+                    else:
+                        new_patterns.append(text)
+                split_patterns = new_patterns
 
             # First attempt: Try the current approach (searching individual text nodes)
             matching_tags = []
-            for clean_pattern in clean_patterns:
-                search_pattern = re.escape(clean_pattern)
+            for clean_pattern in split_patterns:
+                search_pattern = re.escape(normalize(clean_pattern))
                 pattern = re.compile(f"{search_pattern}", re.IGNORECASE)
                 
                 # Find matching content in text nodes
-                tags = content.find_all(string=lambda s: s and pattern.search(self.normalize_text(s)))
+                tags = content.find_all(string=lambda s, p=pattern: s and p.search(normalize(s)))
                 matching_tags.extend(tags)
 
             # Second attempt (only if first attempt failed): Try container-based approach
@@ -140,8 +133,8 @@ class EnhancedAbstractExtractor(BaseExtractor):
                 
                 # Check each container's full text against our patterns
                 for container in abstract_containers:
-                    container_text = self.normalize_text(container.get_text())
-                    for clean_pattern in clean_patterns:
+                    container_text = normalize(container.get_text())
+                    for clean_pattern in split_patterns:
                         if clean_pattern in container_text:
                             # If we find a match, create a custom Tag object to maintain compatibility
                             # with the rest of the code that expects tag objects
@@ -156,8 +149,8 @@ class EnhancedAbstractExtractor(BaseExtractor):
                 # If the tag is already a container element (from second attempt)
                 if hasattr(tag, 'name') and tag.name in ['div', 'section', 'article', 'abstract']:
                     container = tag  # Use the tag itself as the container
-                    container_text = self.normalize_text(container.get_text())
-                    matches = sum(1 for pattern in clean_patterns if pattern in container_text)
+                    container_text = normalize(container.get_text())
+                    matches = sum(1 for pattern in split_patterns if pattern in container_text)
                     
                     if matches > max_matches:
                         max_matches = matches
@@ -168,8 +161,8 @@ class EnhancedAbstractExtractor(BaseExtractor):
                     while container and (len(container.get_text()) < 1500 or len(container.name) < 3):
                         if container.name in ['div', 'section', 'article', 'abstract']:
                             # Count how many of our patterns match within this container
-                            container_text = self.normalize_text(container.get_text())
-                            matches = sum(1 for pattern in clean_patterns if pattern in container_text)
+                            container_text = normalize(container.get_text())
+                            matches = sum(1 for pattern in split_patterns if pattern in container_text)
                             
                             if matches > max_matches:
                                 max_matches = matches
@@ -187,19 +180,28 @@ class EnhancedAbstractExtractor(BaseExtractor):
                 else:
                     full_abstract = matching_tags[0].get_text(strip=True)
             else:
-                return None
-            
+                # No matching content found, return fallback or error
+                return self.create_response(
+                    metadata=fallback_abstract,
+                    errors=None if fallback_abstract else ["No matching content found"]
+                )
+
             # Only include if it's actually longer/better than what we had
-            current_abstract_len = len(metadata.get('abstractNote', ''))
-            if not metadata.get('abstractNote') or len(full_abstract) > current_abstract_len:
+            current_abstract_len = len(fetcher_response.article_metadata.get('abstractNote', ''))
+            if not fetcher_response.article_metadata.get('abstractNote') or len(full_abstract) > current_abstract_len:
                 logger.info(f"Enhanced abstract found: {len(full_abstract)} chars vs original {current_abstract_len} chars")
                 result['abstractNote'] = full_abstract
-                return result
-                
-            return None
-                
+                return self.create_response(metadata=result)
+
+            # If we get here, our enhanced abstract wasn't better than the original
+            return self.create_response(
+                metadata=fallback_abstract,
+                errors=None if fallback_abstract else ["No better abstract found"]
+            )
         except Exception as e:
-            url = metadata.get("url", "unknown")
+            url = fetcher_response.article_metadata.get("url", "unknown")
             logger.error(f"Error in EnhancedAbstractExtractor for {url}: {e}")
-            return None
-        
+            return self.create_response(
+                metadata=fallback_abstract if fallback_abstract else None,
+                errors=[f"Error extracting enhanced abstract: {str(e)}"]
+            )

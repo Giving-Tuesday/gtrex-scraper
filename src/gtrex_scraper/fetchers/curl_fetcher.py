@@ -11,7 +11,8 @@ import asyncio
 
 from curl_cffi import requests as curl_requests
 
-from ..utils.logging_setup import setup_logger
+from ..models import FetcherResponse
+from ..utils import setup_logger
 from .base_fetcher import BaseFetcher
 
 logger = setup_logger(name=__name__)
@@ -69,17 +70,16 @@ class CurlFetcher(BaseFetcher):
                 
         return False
 
-    async def fetch(self, url: str):
-        """
-        Uses curl_cffi to fetch content from the specified URL with browser impersonation.
-        Returns the response text if successful, or an empty string on error.
+    async def fetch(self, article_metadata: dict) -> FetcherResponse:
+        # Extract URL from metadata
+        url = article_metadata.get("url", "")
+        if not url:
+            return self.create_response(
+                content_type="error",
+                article_metadata=article_metadata,
+                errors=["No URL provided in metadata"]
+            )
         
-        Args:
-            url: The URL to fetch
-            
-        Returns:
-            str: The fetched content as text, or empty string on failure
-        """
         try:
             headers = self.get_headers_for_url(url)
             
@@ -91,23 +91,48 @@ class CurlFetcher(BaseFetcher):
                     url,
                     headers=headers,
                     allow_redirects=True,
-                    impersonate="firefox133" if headers else None,  # Only impersonate if using headers
+                    impersonate="firefox133" if headers else None,
                     timeout=30
                 )
             )
             
             if response.status_code == 200:
-                content = response.text
-                if content and len(content) > 500:  # Basic check for meaningful content
+                content = response.content
+                if content and len(content) > 10_000:  # Basic check for meaningful content
                     logger.info(f"CurlFetcher successfully fetched {url} ({len(content)} bytes)")
-                    return content
+                    
+                    fetcher_response = self.create_response(
+                        content_type=response.headers.get('Content-Type','Unknown'),
+                        content=content,
+                        text=response.text,
+                        fetch_metadata={
+                            "status_code": response.status_code,
+                            "headers": dict(response.headers),
+                            "url": response.url
+                        },
+                        article_metadata=article_metadata
+                    )
+                    
+                    # Handle PDF download if needed
+                    return await self.handle_pdf_download(fetcher_response, url, article_metadata)
                 else:
                     logger.warning(f"CurlFetcher: Got 200 response but content too short ({len(content) if content else 0} bytes)")
             else:
                 logger.warning(f"CurlFetcher: Got non-200 status code: {response.status_code} for {url}")
             
-            # Return empty string for any failure case
-            return ""
+            # Return error response for any failure case
+            return self.create_response(
+                content_type="error",
+                article_metadata=article_metadata,
+                fetch_metadata={
+                    "status_code": response.status_code if 'response' in locals() else None,
+                },
+                errors=["Content too short or non-200 status code"]
+            )
         except Exception as e:
             logger.error(f"CurlFetcher: Error fetching {url}: {str(e)}")
-            return ""
+            return self.create_response(
+                content_type="error",
+                article_metadata=article_metadata,
+                errors=[str(e)]
+            )

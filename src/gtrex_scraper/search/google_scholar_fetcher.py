@@ -6,30 +6,28 @@ This handles the specific logic for searching Google Scholar
 and parsing the search results.
 """
 
+import asyncio
 import logging
-import os
 import re
-from concurrent.futures import as_completed
-from typing import Dict, List, Union
+import time
 from urllib.parse import parse_qs, unquote, urlparse
 
+import httpx
 import numpy as np
-import openai
 import pandas as pd
-import requests
 from bs4 import BeautifulSoup, SoupStrainer
-from dotenv import load_dotenv
-from requests_futures.sessions import FuturesSession
-from requests_ip_rotator import ApiGateway,EXTRA_REGIONS
 from titlecase import titlecase
 from tqdm import tqdm
 
-from ..utils.logging_setup import (
+from gtrex_scraper.utils import (
+    PROJECT_DIR,
     SearchTermFilter,
     configure_third_party_loggers,
+    extract_doi,
+    extract_domain,
+    get_oxylabs_proxy,
     setup_logger,
 )
-from ..utils.utils import PROJECT_DIR, extract_doi, extract_domain
 
 # Configure logging
 configure_third_party_loggers()
@@ -39,6 +37,11 @@ class GoogleScholarFetcher:
     """
     A specialized fetcher for Google Scholar search results.
     Handles the search logic, results parsing, and metadata extraction.
+    
+    This class uses HTTPX with async/await patterns to make parallel requests
+    with proxy rotation for better performance and to avoid rate limiting.
+    It provides methods for fetching search results, cluster results, and
+    parsing them into a pandas DataFrame.
     """
     
     ARTICLE_CITATION_ID_DATA_CLK_PAT = re.compile(r"&d=(\d+)")
@@ -50,20 +53,21 @@ class GoogleScholarFetcher:
         'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
     }
     STRAINER = SoupStrainer("div", id='gs_res_ccl')
+
     
-    def __init__(self, use_gateway: bool = True, new_endpoints: bool = True, 
-                 use_openai: bool = False, log_level=logging.DEBUG, log_file=PROJECT_DIR/"scraper.log"):
+    def __init__(self, use_proxy: bool = True, max_retries: int = 3,
+                 log_level=logging.DEBUG, log_file=PROJECT_DIR/"scraper.log"):
         """
         Initialize the Google Scholar fetcher.
         
         Args:
-            use_gateway: Whether to use API Gateway for IP rotation
-            new_endpoints: Whether to force new endpoints for API Gateway
-            use_openai: Whether to use OpenAI for parsing (experimental)
+            use_proxy: Whether to use a proxy for requests. When enabled, uses Oxylabs
+                      proxies with automatic rotation to avoid rate limiting.
+            max_retries: Number of retries to use on failed Google Scholar requests.
+                        Failed requests include those that return a CAPTCHA.
             log_level: Logging level
             log_file: Path to log file
         """
-        # Set up custom logger if needed
         if log_level != logging.DEBUG or log_file != PROJECT_DIR/"scraper.log":
             global logger
             logger = setup_logger(name=__name__, log_level=log_level, log_file=log_file)
@@ -71,25 +75,16 @@ class GoogleScholarFetcher:
         self.search_term_filter = SearchTermFilter(search_term='N/A')
         logger.addFilter(self.search_term_filter)
         
-        self.gateway = None
-        if use_gateway:
-            load_dotenv()
-            if not os.getenv('AWS_ACCESS_KEY_ID'):
-                raise EnvironmentError("AWS_ACCESS_KEY_ID environment variable is required but not set")
-            if not os.getenv('AWS_SECRET_ACCESS_KEY'):
-                raise EnvironmentError("AWS_SECRET_ACCESS_KEY environment variable is required but not set")
-            self.gateway = ApiGateway("https://scholar.google.com", regions=EXTRA_REGIONS,)
-            self.gateway.start(force=True if new_endpoints else False)
-        
-        self.use_openai = use_openai
-        self.openai_parser = None
-        self.client = None
-        
-        if use_openai:
-            if not os.getenv('OPENAI_API_KEY'):
-                raise EnvironmentError("OPENAI_API_KEY environment variable is required but not set when use_openai=True")
-            self.client = openai.AsyncClient(follow_redirects=True)
-        
+        # Store total results to avoid multiple API calls
+        self._total_results = None
+
+        self.proxies = None
+        if use_proxy:
+            self.proxies = get_oxylabs_proxy()
+            if not self.proxies:
+                raise OSError("OXYLABS_USERNAME and OXYLABS_PASSWORD environment variables are required but not set")
+            
+        self.max_retries = max_retries
         self.search_term = None
         self.cluster_id = None
         self.request_type = None  # 'search' or 'cluster'
@@ -99,7 +94,7 @@ class GoogleScholarFetcher:
         self._cleaned_zotero_metadata = None
         self.documents_dir = None
     
-    def _get_total_results(self, search_term: str) -> int:
+    async def _get_total_results(self, search_term: str) -> int:
         """
         Get the total number of results for a search query.
         
@@ -109,6 +104,10 @@ class GoogleScholarFetcher:
         Returns:
             int: Total number of results, or 0 if no results found
         """
+        # Return cached result if available for the same search term
+        if self._total_results is not None and self.search_term == search_term:
+            return self._total_results
+            
         params = {
             'hl': 'en',
             'as_sdt': '0,5',
@@ -117,42 +116,42 @@ class GoogleScholarFetcher:
             'oq': '',
             'start': '1000'  # most accurate number is on the last page
         }
-        
-        with requests.Session() as session:
-            # Get NID cookie for authentication
-            initial_response = requests.get("https://scholar.google.com")
-            if "NID" in initial_response.cookies:
-                session.cookies.update({"NID": initial_response.cookies["NID"]})
-                
-            # Fetch search results
-            resp = session.get(self.URL, headers=self.HEADERS, params=params)
-            if resp.status_code == 200:
+        client = httpx.AsyncClient(
+            headers={**self.HEADERS, **{'Connection': 'close'}},
+            proxy=self.proxies['http'] if self.proxies else None,
+            follow_redirects=True
+        )
+        try:
+            resp = await client.get(self.URL, params=params)
+            if resp.is_success:
                 soup = BeautifulSoup(resp.text, features="lxml")
                 num_results_div = soup.find("div", id='gs_ab_md')
-                
-                # If server error, retry with first page
+
                 if "there has been an internal server error" in soup.text:
                     logger.warning(f"Google Scholar internal server error encountered for search term '{search_term}'. Retrying with start=0...")
                     params['start'] = '0'
-                    resp = session.get(self.URL, headers=self.HEADERS, params=params)
-                    if resp.status_code == 200:
+                    resp = await client.get(self.URL, params=params)
+                    if resp.is_success:
                         soup = BeautifulSoup(resp.text, features="lxml")
                         num_results_div = soup.find("div", id='gs_ab_md')
                 
-                # Extract total results count
                 if num_results_div:
                     num_results_string = num_results_div.find("div", class_='gs_ab_mdw').text
                     if match := self.NUM_RESULTS_PAT.search(num_results_string):
                         num_results = int(match.group(1).replace(',', '').replace('.', ''))
+                        # Cache the result
+                        self._total_results = num_results
                         return num_results
                     else:
                         logger.error(f"Failed to extract number of results from '{num_results_string}' for search term '{search_term}' at URL: {resp.url}")
                 else:
                     logger.error(f"Could not find results count div (gs_ab_md) in response for search term '{search_term}' at URL: {resp.url}")
+        except Exception as e:
+            logger.error(f"Error getting total results for '{search_term}': {e}")
                     
         return 0
     
-    def _parse_result_page(self, page_soup: BeautifulSoup) -> List[Dict]:
+    def _parse_result_page(self, page_soup: BeautifulSoup) -> list[dict]:
         parsed_data = []
         page_number = getattr(page_soup, 'page_number', -1)
         for result in page_soup.find_all("div", class_="gs_r gs_or gs_scl"):
@@ -162,7 +161,7 @@ class GoogleScholarFetcher:
             parsed_data.append(entry)
         return parsed_data
 
-    def parse_single_entry(self, result: BeautifulSoup) -> Dict:
+    def parse_single_entry(self, result: BeautifulSoup) -> dict:
         entry = {}
         entry['id'] = result['data-cid']
         title_tag = result.find("h3", class_="gs_rt")
@@ -242,14 +241,14 @@ class GoogleScholarFetcher:
             page_num = remaining
         return page_num
     
-    def _generate_pagination_params(self, request_type: str, identifier: str, 
-                                   base_params: Dict, num_param_int: int) -> List[Dict]:
+    async def _generate_pagination_params(self, request_type: str, identifier: str, 
+                                   base_params: dict, num_param_int: int) -> list[dict]:
         params_list = []
         
         # Get total results count for search queries
         actual_result_count = num_param_int
         if request_type == 'search':
-            total_results = self._get_total_results(identifier)
+            total_results = await self._get_total_results(identifier)
             if total_results <= 0:
                 return []
             actual_result_count = min(total_results, 1000)  # Google Scholar caps at 1000
@@ -289,87 +288,138 @@ class GoogleScholarFetcher:
             
         return params_list
     
-    def _execute_requests_multi(self, all_params_list: List[Dict], params_to_url: Dict[int, str], max_retries: int = 2) -> List:
+
+    async def _execute_requests_multi(self, all_params_list: list[dict], params_to_url: dict[int, str]) -> list:
+        """
+        Execute multiple requests concurrently with retry logic.
+        
+        Uses HTTPX AsyncClient to make parallel requests with proxy rotation.
+        Implements a semaphore to limit concurrency and avoid overwhelming
+        the target server. Failed requests (including CAPTCHAs) are retried
+        with lower concurrency.
+        
+        Args:
+            all_params_list: List of parameter dictionaries for each request
+            params_to_url: Dictionary mapping parameter indices to original URLs
+            
+        Returns:
+            list: List of response objects
+        """
         _search_results = []
         failed_params = []
         
-        # First attempt - fetch all pages concurrently
-        with FuturesSession(max_workers=5) as session:
-            session.headers.update(self.HEADERS)
-            if self.gateway:
-                session.mount('https://scholar.google.com/', self.gateway)
-                
-            futures = [session.get(self.URL, params=params) for params in all_params_list]
-            futures_to_index = {future: idx for idx, future in enumerate(futures)}
+        # Common headers and client settings
+        headers = dict(self.HEADERS)
+        headers['Connection'] = 'close'  # Ensure proxy rotation
+        
+        # Create a client with limits and timeouts
+        limits = httpx.Limits(max_connections=10, max_keepalive_connections=0)
+        timeout = httpx.Timeout(30.0)
+        
+        # Helper function to process requests with a client
+        async def process_requests(params_list, client, concurrency=10, is_retry=False, retry_attempt=0):
+            results = []
+            failures = []
             
-            progress_desc = "Fetching results from multiple URLs"
-            progress_bar = tqdm(total=len(futures), desc=progress_desc, colour="green")
-            for future in as_completed(futures):
-                try:
-                    resp = future.result()
-                    page_num = futures_to_index[future]
-                    params = all_params_list[page_num]
-                    if 400 <= resp.status_code < 500:  # Any 4xx status code
-                        failed_params.append((params, page_num))
-                    else:
-                        resp.page_number = page_num  # Add page number to response object
-                        resp.source_url = params_to_url.get(page_num)  # Add source URL
-                        _search_results.append(resp)
-                except Exception:
-                    page_num = futures_to_index[future]
-                    failed_params.append((all_params_list[page_num], page_num))
+            # Create a semaphore to limit concurrent requests
+            semaphore = asyncio.Semaphore(concurrency)
+            
+            # Define the async request function
+            async def fetch_url(params, idx):
+                async with semaphore:
+                    try:
+                        request = client.build_request("GET", self.URL, params=params)
+                        resp = await client.send(request)
+                        
+                        # Check if result needs to be retried: not OK or contains CAPTCHA
+                        if not resp.is_success or 'div id="gs_captcha_c">' in resp.text:
+                            return {"success": False, "params": params, "idx": idx}
+                        else:
+                            # Add metadata to response object
+                            resp.page_number = idx
+                            resp.source_url = params_to_url.get(idx)
+                            return {"success": True, "response": resp}
+                    except Exception as e:
+                        logger.error(f"Error fetching URL: {e}")
+                        return {"success": False, "params": params, "idx": idx}
+            
+            # Create progress bar
+            desc = f"Retry attempt {retry_attempt}/{self.max_retries}" if is_retry else "Fetching results from multiple URLs"
+            progress_bar = tqdm(total=len(params_list), desc=desc, colour="green")
+            
+            # Create tasks for all requests
+            tasks = []
+            for _, (params, param_idx) in enumerate(params_list):
+                tasks.append(fetch_url(params, param_idx))
+            
+            # Process results as they complete
+            for future in asyncio.as_completed(tasks):
+                result = await future
+                if result["success"]:
+                    results.append(result["response"])
+                else:
+                    failures.append((result["params"], result["idx"]))
                 progress_bar.update(1)
+            
             progress_bar.close()
+            return results, failures
+        
+        # First attempt - fetch all pages concurrently
+        async with httpx.AsyncClient(
+            headers=headers,
+            proxy=self.proxies['http'] if self.proxies else None,
+            limits=limits,
+            timeout=timeout,
+            follow_redirects=True
+        ) as client:
+            # Prepare initial params list with indices
+            initial_params = [(params, idx) for idx, params in enumerate(all_params_list)]
+            
+            # Process initial requests
+            initial_results, failed_params = await process_requests(initial_params, client)
+            _search_results.extend(initial_results)
         
         # Retry failed requests up to max_retries times
         retry_count = 0
-        while failed_params and retry_count < max_retries:
+        while failed_params and retry_count < self.max_retries:
             retry_count += 1
-            logger.info(f"Retry attempt {retry_count}/{max_retries}: Retrying {len(failed_params)} failed requests...")
+            logger.info(f"Retry attempt {retry_count}/{self.max_retries}: Retrying {len(failed_params)} failed requests...")
             
-            successful_retries = 0
-            still_failed_params = []
-            
-            with FuturesSession(max_workers=1) as session:  # Lower concurrency for retries
-                if self.gateway:
-                    session.mount('https://scholar.google.com/', self.gateway)
-                    
-                retry_futures = [session.get(self.URL, headers=self.HEADERS, params=params) 
-                            for params, _ in failed_params]
-                retry_progress = tqdm(total=len(retry_futures), 
-                                    desc=f"Retry attempt {retry_count}/{max_retries}", 
-                                    colour="green")
+            # Create a new async client with lower concurrency for retries
+            async with httpx.AsyncClient(
+                headers=headers,
+                proxy=self.proxies['http'] if self.proxies else None,
+                limits=httpx.Limits(max_connections=3, max_keepalive_connections=0),
+                timeout=timeout,
+                follow_redirects=True
+            ) as retry_client:
+                # Process retry requests
+                retry_results, still_failed_params = await process_requests(
+                    failed_params, 
+                    retry_client, 
+                    concurrency=3, 
+                    is_retry=True,
+                    retry_attempt=retry_count
+                )
                 
-                for future, (params, page_num) in zip(as_completed(retry_futures), failed_params):
-                    try:
-                        resp = future.result()
-                        if resp.status_code < 400 or resp.status_code >= 500:  # Accept anything but 4xx
-                            resp.page_number = page_num  # Add page number to response object
-                            resp.source_url = params_to_url.get(page_num)  # Add source URL
-                            _search_results.append(resp)
-                            successful_retries += 1
-                        else:
-                            still_failed_params.append((params, page_num))
-                    except Exception:
-                        still_failed_params.append((params, page_num))
-                    retry_progress.update(1)
-                retry_progress.close()
-
-            # Update failed_params for next iteration
-            failed_params = still_failed_params
-            
-            if successful_retries > 0:
-                logger.info(f"Retry attempt {retry_count}/{max_retries}: Successfully retried {successful_retries} out of {len(failed_params) + successful_retries} failed requests")
+                _search_results.extend(retry_results)
+                successful_retries = len(retry_results)
+                
+                # Update failed_params for next iteration
+                failed_params = still_failed_params
+                
+                if successful_retries > 0:
+                    logger.info(f"Retry attempt {retry_count}/{self.max_retries}: Successfully retried {successful_retries} out of {len(failed_params) + successful_retries} failed requests")
         
         # Final log message after all retries
         if not failed_params:
             logger.info(f"All requests were successfully completed after {retry_count} retry attempts")
         else:
-            logger.warning(f"Some requests could not be completed. {len(failed_params)} requests failed after {max_retries} retry attempts")
+            logger.warning(f"Some requests could not be completed. {len(failed_params)} requests failed after {self.max_retries} retry attempts")
         
         return _search_results
-        
-    def _get_results(self, params_list: List[Dict], request_type: str, identifier: str) -> List[BeautifulSoup]:
+
+    async def _get_results(self, params_list: list[dict], request_type: str, identifier: str) -> list[BeautifulSoup]:
         """
         Get results from Google Scholar for a given set of parameters.
         
@@ -395,7 +445,7 @@ class GoogleScholarFetcher:
         params_to_url = {i: dummy_url for i in range(len(params_list))}
         
         # Execute the requests using the multi-URL method
-        _search_results = self._execute_requests_multi(
+        _search_results = await self._execute_requests_multi(
             params_list,
             params_to_url
         )
@@ -410,7 +460,7 @@ class GoogleScholarFetcher:
         self._search_results = soups
         return soups
         
-    def get_results_from_url(self, url: str) -> List[BeautifulSoup]:
+    async def get_results_from_url(self, url: str) -> list[BeautifulSoup]:
         """
         Get results from a Google Scholar URL (either search or cluster).
         
@@ -428,7 +478,7 @@ class GoogleScholarFetcher:
         num_param_int = int(num_param) if num_param.isdigit() else 100
         
         # Generate parameters for all pages
-        params_list = self._generate_pagination_params(request_type, identifier, params, num_param_int)
+        params_list = await self._generate_pagination_params(request_type, identifier, params, num_param_int)
         if not params_list:
             logger.info(f"No results found for {request_type} '{identifier}'")
             return []
@@ -437,9 +487,9 @@ class GoogleScholarFetcher:
         desc = f"search term '{identifier}'" if request_type == 'search' else f"cluster ID '{identifier}'"
         logger.info(f"Fetching results for {desc}")
         
-        return self._get_results(params_list, request_type, identifier)
+        return await self._get_results(params_list, request_type, identifier)
     
-    def get_search_results(self, search_term: str) -> List[BeautifulSoup]:
+    async def get_search_results(self, search_term: str) -> list[BeautifulSoup]:
         """
         Get search results from Google Scholar for a given search term.
         
@@ -451,9 +501,9 @@ class GoogleScholarFetcher:
         """
         # Build the search URL
         search_url = f"{self.URL}?q={search_term}&hl=en&as_sdt=0,5&num=21"
-        return self.get_results_from_url(search_url)
+        return await self.get_results_from_url(search_url)
         
-    def get_cluster_results(self, cluster_id: str, max_results: int = 100, **kwargs) -> List[BeautifulSoup]:
+    async def get_cluster_results(self, cluster_id: str, max_results: int = 100, **kwargs) -> list[BeautifulSoup]:
         """
         Get results from a Google Scholar cluster URL.
         
@@ -477,10 +527,10 @@ class GoogleScholarFetcher:
         for key, value in kwargs.items():
             cluster_url += f"&{key}={value}"
             
-        return self.get_results_from_url(cluster_url)
+        return await self.get_results_from_url(cluster_url)
         
 
-    def get_results_from_multiple_urls(self, urls: List[str]) -> Dict[str, List[BeautifulSoup]]:
+    async def get_results_from_multiple_urls(self, urls: list[str]) -> dict[str, list[BeautifulSoup]]:
         """
         Get results from multiple Google Scholar URLs concurrently.
         
@@ -519,13 +569,12 @@ class GoogleScholarFetcher:
             return {}
         
         # Execute all requests concurrently
-        _search_results = self._execute_requests_multi(
+        _search_results = await self._execute_requests_multi(
             all_params_list, 
-            params_to_url,
-            max_retries=2
+            params_to_url
         )
         # Build a flat list of soups, each tagged with its source_url
-        soups: List[BeautifulSoup] = []
+        soups: list[BeautifulSoup] = []
         for page_response in _search_results:
             soup = BeautifulSoup(page_response.text, parse_only=self.STRAINER, features="lxml")
             soup.page_number = page_response.page_number
@@ -595,7 +644,7 @@ class GoogleScholarFetcher:
         self.documents_dir.mkdir(parents=True, exist_ok=True)
         
         if self.request_type == 'search':
-            logger.info(f"Parsed {len(self._parsed_results)}/{min(1000,self._get_total_results(self.search_term))} total results for search term '{self.search_term}'")
+            logger.info(f"Parsed {len(self._parsed_results)}/{min(1000, self._total_results or 0)} total results for search term '{self.search_term}'")
         else:
             logger.info(f"Parsed {len(self._parsed_results)} total results for cluster ID '{self.cluster_id}'")
         
@@ -635,40 +684,58 @@ class GoogleScholarFetcher:
             
         return None
         
-    async def parse_with_openai(self, results: Union[BeautifulSoup, List[BeautifulSoup]], model: str = "gpt-4") -> List[Dict]:
+    async def fetch_and_parse_search(self, search_term: str) -> pd.DataFrame:
         """
-        Parse Google Scholar results using OpenAI's structured output capabilities.
-        This is an experimental feature that must be enabled with use_openai=True when initializing the fetcher.
+        Fetch and parse search results in a single operation.
+        
+        This is a convenience method that combines fetching and parsing
+        into a single call. It uses async HTTPX with proxy rotation to
+        fetch results in parallel, then parses them into a DataFrame.
         
         Args:
-            results: BeautifulSoup object or list of BeautifulSoup objects containing search results
-            model: OpenAI model to use for parsing
+            search_term: The search query string
             
         Returns:
-            List[Dict]: List of dictionaries containing parsed results
+            pd.DataFrame: DataFrame containing parsed search results
         """
-        if not self.use_openai:
-            raise RuntimeError("OpenAI parsing is disabled. Initialize with use_openai=True to enable this feature.")
+        results = await self.get_search_results(search_term)
+        df = self.parse_results(results)
+        csv_path = self.documents_dir / f"{search_term.replace(' ', '_')}_{int(time.time())}.csv"
+        df.to_csv(csv_path, index=False)
+        print(f"Saved search results to {csv_path.relative_to(PROJECT_DIR)}")
+        return df
+    
+    async def fetch_and_parse_url(self, url: str) -> pd.DataFrame:
+        """
+        Fetch and parse results from a Google Scholar URL in a single operation.
         
-        # Lazy-load the OpenAI parser module only when needed
-        if self.openai_parser is None:
-            try:
-                from .openai_parser import OpenAIParser
-                self.openai_parser = OpenAIParser(self.client, self.AUTHOR_CITATION_ID_PAT)
-            except ImportError:
-                raise ImportError("Could not import OpenAI parser module. Make sure it exists in the package.")
+        This is a convenience method that combines fetching and parsing
+        into a single call. It handles both search and cluster URLs.
         
-        # Handle both single BeautifulSoup object and list of objects
-        if isinstance(results, list):
-            all_results = []
-            for soup in results:
-                parsed = await self.openai_parser.parse_results(soup, model)
-                all_results.extend(parsed)
-            return all_results
-        else:
-            return await self.openai_parser.parse_results(results, model)
+        Args:
+            url: The complete Google Scholar URL (either search or cluster)
+            
+        Returns:
+            pd.DataFrame: DataFrame containing parsed results
+        """
+        results = await self.get_results_from_url(url)
+        return self.parse_results(results)
+    
+    async def fetch_and_parse_cluster(self, cluster_id: str, max_results: int = 100, **kwargs) -> pd.DataFrame:
+        """
+        Fetch and parse cluster results in a single operation.
         
-
-    def shutdown(self):
-        if self.gateway:
-            self.gateway.shutdown()
+        This is a convenience method that combines fetching and parsing
+        into a single call. It's specifically for cluster URLs, which
+        show all papers citing a particular paper.
+        
+        Args:
+            cluster_id: The cluster ID from the URL
+            max_results: Maximum number of results to fetch (default: 100)
+            **kwargs: Additional parameters to include in the request
+            
+        Returns:
+            pd.DataFrame: DataFrame containing parsed cluster results
+        """
+        results = await self.get_cluster_results(cluster_id, max_results, **kwargs)
+        return self.parse_results(results)

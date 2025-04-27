@@ -3,9 +3,11 @@ Extracts metadata from JSON-LD script tags in HTML.
 """
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from gtrex_scraper.utils.utils import find_largest_json_dict
+from gtrex_scraper.core.priorities import PRIORITY_JSONLD
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
+from gtrex_scraper.utils import find_largest_json_dict
 
 from .base_extractor import BaseExtractor
 
@@ -15,6 +17,8 @@ class JsonLdExtractor(BaseExtractor):
     JSON-LD (JavaScript Object Notation for Linked Data) is a method of encoding
     linked data using JSON, and is often found in <script type="application/ld+json"> tags.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_JSONLD
     TYPE_MAP = {
         'ScholarlyArticle': 'journalArticle',
         'Article': 'magazineArticle',
@@ -26,24 +30,23 @@ class JsonLdExtractor(BaseExtractor):
         'Report': 'report'
     }
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the content contains JSON-LD script tags.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
                 
             # Check if there are JSON-LD script tags in the content
             script_tags = soup.find_all("script", type="application/ld+json")
@@ -51,26 +54,27 @@ class JsonLdExtractor(BaseExtractor):
         except Exception:
             return False
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from JSON-LD script tags.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
                 
             # Find all JSON-LD script tags
             script_tags = soup.find_all("script", type="application/ld+json")
             
             if not script_tags:
-                return None
+                return self.create_response(errors=["No JSON-LD script tags found"])
                 
             # Extract and parse JSON-LD data from all script tags
             for script in script_tags:
@@ -79,6 +83,9 @@ class JsonLdExtractor(BaseExtractor):
                     
                 try:
                     data = json.loads(find_largest_json_dict(script.string))
+                    
+                    # Handle different JSON-LD structures
+                    
                     # If it's a list, get the first item
                     if isinstance(data, list) and data:
                         data = data[0]
@@ -86,21 +93,98 @@ class JsonLdExtractor(BaseExtractor):
                     # If it has a mainEntity field, use that
                     if isinstance(data, dict) and 'mainEntity' in data:
                         data = data['mainEntity']
+                    
+                    # If it has a @graph field, process the graph structure
+                    if isinstance(data, dict) and '@graph' in data and isinstance(data['@graph'], list):
+                        metadata = self._process_jsonld_graph(data['@graph'])
+                        if metadata:
+                            return self.create_response(metadata=metadata)
                         
                     # Only process if it's a scholarly article type
                     if isinstance(data, dict) and self._is_scholarly_content(data):
-                        return self._transform_jsonld_to_metadata(data)
-                except (json.JSONDecodeError, Exception):
+                        metadata = self._transform_jsonld_to_metadata(data)
+                        return self.create_response(metadata=metadata)
+                except (json.JSONDecodeError, Exception) as ex:
+                    print(f"Error processing JSON-LD script: {ex}")
                     continue
             
-            return None
+            return self.create_response(errors=["No valid JSON-LD data found"])
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting JSON-LD metadata from {url}: {e}")
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting JSON-LD metadata from {url}: {str(e)}"]
+            )
+            
+    def _process_jsonld_graph(self, graph: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """
+        Process a JSON-LD @graph structure to extract metadata.
+        
+        Args:
+            graph: The @graph array from JSON-LD data
+            
+        Returns:
+            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+        """
+        try:
+            # Build a reference map of objects by their @id
+            id_map = {}
+            for item in graph:
+                if '@id' in item:
+                    id_map[item['@id']] = item
+            
+            # Find the ScholarlyArticle object in the graph
+            scholarly_article = None
+            for item in graph:
+                if self._is_scholarly_content(item):
+                    scholarly_article = item
+                    break
+            
+            if not scholarly_article:
+                return None
+            
+            # Start with the metadata from the scholarly article
+            metadata = self._transform_jsonld_to_metadata(scholarly_article)
+            
+            # Follow the isPartOf chain to collect additional metadata
+            current = scholarly_article
+            while 'isPartOf' in current:
+                part_of_id = current['isPartOf']
+                if part_of_id in id_map:
+                    parent = id_map[part_of_id]
+                    
+                    # Extract metadata from parent based on its type
+                    if parent.get('@type') == 'PublicationIssue':
+                        if 'issueNumber' in parent and not metadata.get('issue'):
+                            metadata['issue'] = parent['issueNumber']
+                        if 'datePublished' in parent and not metadata.get('date'):
+                            metadata['date'] = parent['datePublished']
+                    
+                    elif parent.get('@type') == 'PublicationVolume':
+                        if 'volumeNumber' in parent and not metadata.get('volume'):
+                            metadata['volume'] = parent['volumeNumber']
+                    
+                    elif parent.get('@type') == 'Periodical':
+                        if 'name' in parent and not metadata.get('publicationTitle'):
+                            metadata['publicationTitle'] = parent['name']
+                        if 'issn' in parent and not metadata.get('ISSN'):
+                            metadata['ISSN'] = parent['issn'][0] if isinstance(parent['issn'], list) else parent['issn']
+                        if 'publisher' in parent and not metadata.get('publisher'):
+                            if isinstance(parent['publisher'], dict):
+                                metadata['publisher'] = parent['publisher'].get('name')
+                            else:
+                                metadata['publisher'] = parent['publisher']
+                    
+                    current = parent
+                else:
+                    break
+            
+            return metadata
+        except Exception as e:
+            print(f"Error processing JSON-LD graph: {e}")
             return None
     
-    def _is_scholarly_content(self, data: Dict[str, Any]) -> bool:
+    def _is_scholarly_content(self, data: dict[str, Any]) -> bool:
         """
         Check if the JSON-LD data represents scholarly content.
         
@@ -120,7 +204,7 @@ class JsonLdExtractor(BaseExtractor):
             return any(t.lower() in content_type.lower() for t in scholarly_types)
         return False
     
-    def _transform_jsonld_to_metadata(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _transform_jsonld_to_metadata(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         Transform JSON-LD data to metadata dictionary.
         
@@ -199,7 +283,7 @@ class JsonLdExtractor(BaseExtractor):
         
         return metadata
     
-    def _extract_creators(self, authors) -> List[Dict[str, str]]:
+    def _extract_creators(self, authors) -> list[dict[str, str]]:
         """
         Extract creators from JSON-LD author data.
         
@@ -221,20 +305,25 @@ class JsonLdExtractor(BaseExtractor):
         # Handle list of authors
         if isinstance(authors, list):
             for author in authors:
-                if not isinstance(author, dict):
-                    continue
-                    
                 creator = {"firstName": "", "lastName": "", "creatorType": "author"}
                 
-                # Get name
-                name = author.get('name', '')
+                # Handle author as string or dict
+                if isinstance(author, str):
+                    name = author
+                elif isinstance(author, dict):
+                    name = author.get('name', '')
+                    
+                    # Check if there are already given and family names
+                    if 'givenName' in author and 'familyName' in author:
+                        creator['firstName'] = author['givenName']
+                        creator['lastName'] = author['familyName']
+                        creators.append(creator)
+                        continue
+                else:
+                    continue
                 
-                # Check if there are already given and family names
-                if 'givenName' in author and 'familyName' in author:
-                    creator['firstName'] = author['givenName']
-                    creator['lastName'] = author['familyName']
-                # Try to parse from name
-                elif name:
+                # Try to parse from name string
+                if name:
                     # Try "Last, First" format
                     if ',' in name:
                         parts = name.split(',', 1)

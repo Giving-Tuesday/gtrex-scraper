@@ -5,11 +5,11 @@ Enriches metadata using the OpenAlex API, which provides open access
 to scholarly metadata.
 """
 
-import asyncio
 import html
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from gtrex_scraper.utils.utils import has_value
+from gtrex_scraper.core.priorities import PRIORITY_OPENALEX
+from gtrex_scraper.utils import has_value
 
 from .base_enricher import BaseEnricher
 
@@ -20,26 +20,60 @@ class OpenAlexEnricher(BaseEnricher):
     information about academic publications, particularly useful for
     getting abstracts, topic classifications, and open access links.
     """
+    PRIORITY = PRIORITY_OPENALEX
+    BASE_URL = "https://api.openalex.org/works"
+    MAX_BATCH_SIZE = 100
+    CONTACT_EMAIL = "you@example.com"
+    PREFERRED_FIELDS = {
+        "abstractNote": True,
+        "pdf_url": True,
+        "landing_page_url": True,
+        "topic_domain": True,
+        "field": True,
+        "subfield": True,
+        "topic": True,
+        "score": True
+    }
+    TYPE_OPENALEX_TO_ITEMTYPE = {
+        "book-section": "bookSection",
+        "monograph": "book",
+        "report-component": "report",
+        "report": "report",
+        "peer-review": "document",
+        "book-track": "book",
+        "journal-article": "journalArticle",
+        "book-part": "bookSection",
+        "other": "other",
+        "book": "book",
+        "journal-volume": "journalArticle",
+        "book-set": "book",
+        "reference-entry": "encyclopediaArticle",
+        "proceedings-article": "conferencePaper",
+        "journal": "journalArticle",
+        "component": "document",
+        "book-chapter": "bookSection",
+        "proceedings-series": "conferencePaper",
+        "report-series": "report",
+        "proceedings": "conferencePaper",
+        "database": "dataset",
+        "standard": "document",
+        "reference-book": "encyclopediaArticle",
+        "posted-content": "manuscript",
+        "journal-issue": "journalArticle",
+        "dissertation": "thesis",
+        "grant": "document",
+        "dataset": "dataset",
+        "book-series": "book",
+        "edited-book": "book",
+    }
     
     def __init__(self):
         """
         Initialize the OpenAlex enricher.
         """
         super().__init__()
-        self.base_url = "https://api.openalex.org/works"
-        self.contact_email = "you@example.com"
-        self.preferred_fields = {
-            "abstractNote": True,
-            "pdf_url": True,
-            "landing_page_url": True,
-            "topic_domain": True,
-            "field": True,
-            "subfield": True,
-            "topic": True,
-            "score": True
-        }
-    
-    def can_enrich(self, metadata: Dict[str, Any]) -> bool:
+        
+    def can_enrich(self, metadata: dict[str, Any]) -> bool:
         """
         Determines if this enricher can enrich the given metadata.
         OpenAlex enrichment works best with a DOI.
@@ -52,7 +86,7 @@ class OpenAlexEnricher(BaseEnricher):
         """
         return has_value(metadata.get("doi"))
     
-    def _extract_identifiers(self, metadata: Dict[str, Any]) -> List[str]:
+    def _extract_identifiers(self, metadata: dict[str, Any]) -> list[str]:
         """
         Extract DOIs from the metadata.
         
@@ -64,88 +98,67 @@ class OpenAlexEnricher(BaseEnricher):
         """
         return [metadata['doi']] if isinstance(metadata['doi'], str) else []
     
-    async def _fetch_source_data(self, dois: List[str]) -> Optional[List[Dict[str, Any]]]:
+    def _build_api_url(self, dois: list[str]) -> str:
         """
-        Fetch data from OpenAlex API for the given DOIs.
+        Build the OpenAlex API URL for the given DOIs.
         
         Args:
-            dois: List of DOIs to fetch data for
+            dois: List of DOIs to include in the URL
             
         Returns:
-            Optional[List[Dict[str, Any]]]: List of OpenAlex data objects or None
+            str: The complete URL for the API request
         """
-        if not dois:
-            return None
-            
-        results = []
+        # Normalize DOIs
+        normalized_dois = [self.normalize_doi(doi) for doi in dois]
+        doi_filter = "|".join(normalized_dois)
         
-        # Process DOIs in batches
-        for i in range(0, len(dois), 50):
-            batch_dois = dois[i:i+50]
-            doi_filter = "|".join(batch_dois)
-            
-            url = f"{self.base_url}?filter=doi:{doi_filter}&per-page=50&mailto={self.contact_email}"
-            
-            data = await self._fetch_data(url)
-            if data and "results" in data:
-                results.extend(data["results"])
-            
-            # Be nice to the API
-            if i + 50 < len(dois):
-                await asyncio.sleep(1)
+        # Determine per_page parameter based on batch size
+        per_page = 200 if len(dois) > 50 else 50
         
-        return results if results else None
+        return f"{self.BASE_URL}?filter=doi:{doi_filter}&per-page={per_page}&mailto={self.CONTACT_EMAIL}"
     
-    def _transform_to_metadata(self, openalex_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _parse_api_response(self, response: Any) -> list[dict[str, Any]]:
+        """
+        Parse the OpenAlex API response into a list of items.
+        
+        Args:
+            response: The API response data
+            
+        Returns:
+            List[Dict[str, Any]]: List of parsed items from the response
+        """
+        return response.get("results", []) if response else []
+    
+    def _extract_id_from_item(self, item: dict[str, Any]) -> str | None:
+        """
+        Extract DOI from an OpenAlex item.
+        
+        Args:
+            item: OpenAlex data item
+            
+        Returns:
+            Optional[str]: The extracted DOI or None
+        """
+        if "doi" in item:
+            return self.normalize_doi(item["doi"])
+        return None
+    
+    def _transform_to_metadata(self, api_data: list[dict[str, Any]]) -> dict[str, Any]:
         """
         Transform OpenAlex data to standard metadata format.
         
         Args:
-            openalex_data: The OpenAlex data
+            api_data: The data from the OpenAlex API
             
         Returns:
-            Dict[str, Any]: A dictionary containing transformed metadata fields
+            Dict[str, Any]: The transformed metadata
         """
-        if not openalex_data or len(openalex_data) == 0:
+        if not api_data or len(api_data) == 0:
             return {}
             
         # Use the first result
-        data = openalex_data[0]
+        data = api_data[0]
         metadata = {}
-        
-        # Map OpenAlex types to standard item types
-        type_crossref_to_itemType = {
-            'book-section': 'bookSection',
-            'monograph': 'book',
-            'report-component': 'report',
-            'report': 'report',
-            'peer-review': 'document',
-            'book-track': 'book',
-            'journal-article': 'journalArticle',
-            'book-part': 'bookSection',
-            'other': 'other',
-            'book': 'book',
-            'journal-volume': 'journalArticle',
-            'book-set': 'book',
-            'reference-entry': 'encyclopediaArticle',
-            'proceedings-article': 'conferencePaper',
-            'journal': 'journalArticle',
-            'component': 'document',
-            'book-chapter': 'bookSection',
-            'proceedings-series': 'conferencePaper',
-            'report-series': 'report',
-            'proceedings': 'conferencePaper',
-            'database': 'dataset',
-            'standard': 'document',
-            'reference-book': 'encyclopediaArticle',
-            'posted-content': 'manuscript',
-            'journal-issue': 'journalArticle',
-            'dissertation': 'thesis',
-            'grant': 'document',
-            'dataset': 'dataset',
-            'book-series': 'book',
-            'edited-book': 'book'
-        }
         
         # Extract abstract
         if "abstract_inverted_index" in data:
@@ -153,11 +166,11 @@ class OpenAlexEnricher(BaseEnricher):
         
         # Extract DOI
         if "doi" in data:
-            metadata["doi"] = data["doi"].replace("https://doi.org/", "")
+            metadata["doi"] = self.normalize_doi(data["doi"])
         
         # Extract publication type
         if "type_crossref" in data:
-            metadata['itemType'] = type_crossref_to_itemType.get(data['type_crossref'], data['type_crossref'])
+            metadata['itemType'] = self.TYPE_OPENALEX_TO_ITEMTYPE.get(data['type_crossref'], data['type_crossref'])
         
         # Extract authors
         if "authorships" in data:
@@ -199,7 +212,7 @@ class OpenAlexEnricher(BaseEnricher):
         
         return metadata
     
-    def _extract_creators(self, authorships: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    def _extract_creators(self, authorships: list[dict[str, Any]]) -> list[dict[str, str]]:
         """
         Extract creators from OpenAlex authorships data.
         

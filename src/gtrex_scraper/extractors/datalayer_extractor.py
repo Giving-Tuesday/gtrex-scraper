@@ -8,9 +8,11 @@ structured metadata about the content.
 
 import json
 import re
-from typing import Any, Dict, Optional
+from typing import Any
 
-from ..utils.utils import find_largest_json_dict
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
+
+from ..utils import find_largest_json_dict
 from .base_extractor import BaseExtractor
 
 
@@ -19,81 +21,83 @@ class DataLayerExtractor(BaseExtractor):
     Extracts metadata from window.dataLayer script tags in HTML content.
     Particularly useful for sites that use Google Tag Manager and embed structured metadata.
     """
+    IO_BOUND = False
     DATALAYER_PATTERN = re.compile(r"window.dataLayer|dataLayer.push\(\{\"")
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the content contains a script tag with window.dataLayer.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
                 
             # Check if there's a script tag with window.dataLayer in the content
             script = soup.find("script", string=self.DATALAYER_PATTERN)
             if script:
                 try:
-                    data = json.loads(find_largest_json_dict((script.decode_contents())))
+                    json.loads(find_largest_json_dict(script.decode_contents()))
                     return True
-                except:
+                except (json.JSONDecodeError, Exception):
                     return False
             return False
         except Exception:
             return False
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from window.dataLayer script tags.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
                 
             # Find the script tag with window.dataLayer
             script = soup.find("script", string=self.DATALAYER_PATTERN)
             
             if not script:
-                return None
+                return self.create_response(errors=["No dataLayer script found"])
                 
             try:
                 # Extract and parse dataLayer data
-                data = json.loads(find_largest_json_dict((script.decode_contents())))
+                data = json.loads(find_largest_json_dict(script.decode_contents()))
                 
                 # Check if we have valid content data
                 if not data:
-                    return None
+                    return self.create_response(errors=["No valid data in dataLayer"])
                     
                 # Transform the data to metadata
-                return self._transform_datalayer_to_metadata(data)
+                metadata = self._transform_datalayer_to_metadata(data)
+                return self.create_response(metadata=metadata)
             except (json.JSONDecodeError, Exception) as e:
-                print(f"Error parsing dataLayer JSON: {e}")
-                return None
+                return self.create_response(errors=[f"Error parsing dataLayer JSON: {str(e)}"])
             
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting dataLayer metadata from {url}: {e}")
-            return None
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting dataLayer metadata from {url}: {str(e)}"]
+            )
     
-    def _transform_datalayer_to_metadata(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _transform_datalayer_to_metadata(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         Transform dataLayer data to metadata dictionary.
         Supports both original format and new journal article format.

@@ -7,17 +7,18 @@ and processes the returned data.
 import asyncio
 import html
 import re
-from typing import Any, Dict
+from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 import numpy as np
 import pandas as pd
-import requests
-from requests_futures.sessions import FuturesSession
 
-from gtrex_scraper.utils.utils import has_value, is_empty_or_nan
+from gtrex_scraper.core.priorities import PRIORITY_ZOTERO
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
+from gtrex_scraper.utils import has_value, is_empty_or_nan
 
-from ..utils.logging_setup import setup_logger
+from ..utils import setup_logger
 from .base_extractor import BaseExtractor
 
 logger = setup_logger(name=__name__)
@@ -28,6 +29,8 @@ class ZoteroExtractor(BaseExtractor):
     metadata for academic publications.
 
     """
+    IO_BOUND = True
+    PRIORITY = PRIORITY_ZOTERO
     LANGUAGE_MAP = {
         "en": "en", "eng": "en", "English": "en", "en_US": "en", "en-US": "en",
         "zh": "zh", "swe": "sv"
@@ -53,24 +56,25 @@ class ZoteroExtractor(BaseExtractor):
     DOI_PAT = re.compile(r"(10\.[^/]*(?:/[^/]*)?)")
     
     @classmethod
-    def extract_batch(cls, urls_or_df, translation_server_url: str = "http://127.0.0.1:1969", max_workers: int = 10) -> pd.DataFrame:
+    async def extract_batch(cls, urls_or_df, translation_server_url: str = "http://127.0.0.1:1969", max_workers: int = 10) -> pd.DataFrame:
         """
-        Extract metadata for multiple URLs in parallel.
+        Extract metadata for multiple URLs in parallel using async HTTP requests.
         
         Args:
             urls_or_df: Either a list of URLs or a DataFrame with a 'url' column
             translation_server_url: URL of the local Zotero translation server
-            max_workers: Maximum number of parallel workers
+            max_workers: Maximum number of concurrent requests
             
         Returns:
             pd.DataFrame: DataFrame containing metadata for all URLs
         """
         # Check if Zotero translation server is running
         try:
-            requests.get(translation_server_url)
-        except requests.ConnectionError:
+            async with httpx.AsyncClient() as client:
+                await client.get(translation_server_url)
+        except httpx.ConnectError:
             raise ConnectionError(f"Zotero translation server is not running at {translation_server_url}. "
-                                "Start it with 'npm start' in the translation-server directory")
+                                "Start it with 'npm start' in the translation-server directory") from __name__
         
         # Convert DataFrame to list of URLs if needed
         if isinstance(urls_or_df, pd.DataFrame):
@@ -84,54 +88,69 @@ class ZoteroExtractor(BaseExtractor):
             urls = urls_or_df
             indices = list(range(len(urls)))
         
+        # Filter out non-string URLs
+        valid_urls = [(i, url) for i, url in zip(indices, urls, strict=False) if isinstance(url, str) and url]
+        
+        if not valid_urls:
+            return pd.DataFrame()
+            
+        indices = [i for i, _ in valid_urls]
+        urls = [url for _, url in valid_urls]
+        
+        total_urls = len(urls)
+        logger.info(f"Processing {total_urls} URLs with Zotero translation server")
+        
+        # Create a semaphore to limit concurrent requests
+        semaphore = asyncio.Semaphore(max_workers)
         results = []
         
-        with FuturesSession(max_workers=max_workers) as session:
-            futures = []
-            
-            for i, url in zip(indices, urls):
-                # Skip non-string URLs (like NaN values)
-                if not isinstance(url, str) or not url:
-                    continue
-                    
-                future = session.post(
-                    f"{translation_server_url}/web",
-                    headers={'Content-Type': 'text/plain'},
-                    data=url.encode('utf-8'),
-                )
-                futures.append((future, i, url))
-            
-            total_urls = len(futures)
-            successful_urls = 0
-            processed_urls = 0
-            
-            logger.info(f"Processing {total_urls} URLs with Zotero translation server")
-            
-            for future, i, url in futures:
+        # Define the async request function
+        async def fetch_url(i, url):
+            async with semaphore:
                 try:
-                    response = future.result()
-                    
-                    if response.status_code == 200:
-                        data = response.json()
-                        if data:
-                            zotero_data = data[0]
-                            # Add index to link back to original data
-                            zotero_data['original_index'] = i
-                            zotero_data['url'] = url
-                            results.append(zotero_data)
-                            successful_urls += 1
-                except Exception:
-                    # Silently ignore errors
-                    pass
+                    async with httpx.AsyncClient() as client:
+                        response = await client.post(
+                            f"{translation_server_url}/web",
+                            headers={'Content-Type': 'text/plain'},
+                            content=url.encode('utf-8'),
+                            timeout=30.0
+                        )
+                        
+                        if response.status_code == 200:
+                            data = response.json()
+                            if data:
+                                zotero_data = data[0]
+                                # Add index to link back to original data
+                                zotero_data['original_index'] = i
+                                zotero_data['url'] = url
+                                return {"success": True, "data": zotero_data}
+                except Exception as e:
+                    logger.debug(f"Error fetching {url}: {str(e)}")
                 
-                processed_urls += 1
-                # Log progress every 10% or at least every 10 URLs
-                log_interval = max(total_urls // 10, 10)
-                if processed_urls % log_interval == 0 or processed_urls == total_urls:
-                    logger.info(f"Processed {processed_urls}/{total_urls} URLs ({processed_urls/total_urls:.0%})")
+                return {"success": False}
+        
+        # Create tasks for all URLs
+        tasks = [fetch_url(i, url) for i, url in zip(indices, urls, strict=False)]
+        
+        # Process results as they complete
+        successful_urls = 0
+        processed_urls = 0
+        
+        for future in asyncio.as_completed(tasks):
+            result = await future
+            processed_urls += 1
             
-            # Log final summary
-            logger.info(f"Completed processing {total_urls} URLs: {successful_urls} successful, {total_urls - successful_urls} failed")
+            if result["success"]:
+                results.append(result["data"])
+                successful_urls += 1
+            
+            # Log progress every 10% or at least every 10 URLs
+            log_interval = max(total_urls // 10, 10)
+            if processed_urls % log_interval == 0 or processed_urls == total_urls:
+                logger.info(f"Processed {processed_urls}/{total_urls} URLs ({processed_urls/total_urls:.0%})")
+        
+        # Log final summary
+        logger.info(f"Completed processing {total_urls} URLs: {successful_urls} successful, {total_urls - successful_urls} failed")
         
         if not results:
             return pd.DataFrame()
@@ -142,8 +161,8 @@ class ZoteroExtractor(BaseExtractor):
             df['doi'] = df['DOI']
             df = df.drop(columns=['DOI'])
 
-        if 'extra' in df.columns:
-            df['doi'] = df['doi'].combine_first(df['extra'].str.extract(cls.doi_pat)[0])
+        if 'extra' in df.columns and 'doi' in df.columns:
+            df['doi'] = df['doi'].combine_first(df['extra'].str.extract(cls.DOI_PAT)[0])
         
         # Parse dates
         if 'date' in df.columns:
@@ -153,7 +172,7 @@ class ZoteroExtractor(BaseExtractor):
             # Extract the DOI number without the URL prefix for DOIs that are URLs
             mask = df['doi'].notna() & df['doi'].str.startswith(('https://', 'http://'))
             if mask.any():
-                df.loc[mask, 'doi'] = df.loc[mask, 'doi'].str.extract(cls.doi_pat)[0].str.lower()
+                df.loc[mask, 'doi'] = df.loc[mask, 'doi'].str.extract(cls.DOI_PAT)[0].str.lower()
         
         # Parse pages
         if 'pages' in df.columns:
@@ -169,14 +188,11 @@ class ZoteroExtractor(BaseExtractor):
         
         # Normalize language codes
         if 'language' in df.columns:
-            lang_map = {
-                "en": "en", "eng": "en", "English": "en", "en_US": "en", "en-US": "en",
-                "zh": "zh", "swe": "sv"
-            }
-            df['language'] = df['language'].map(lambda x: lang_map.get(x, x) if pd.notna(x) else x)
+            df['language'] = df['language'].map(lambda x: cls.LANGUAGE_MAP.get(x, x) if pd.notna(x) else x)
         
-        df['tags'] = df['tags'].map(lambda x: np.nan if x in [[],'[]'] else x)
-        df['tags'] =  df['tags'].map(lambda keywords: [keyword['tag'].strip() for keyword in keywords] if isinstance(keywords, list) else keywords)
+        if 'tags' in df.columns:
+            df['tags'] = df['tags'].map(lambda x: np.nan if x in [[],'[]'] else x)
+            df['tags'] = df['tags'].map(lambda keywords: [keyword['tag'].strip() for keyword in keywords] if isinstance(keywords, list) else keywords)
 
         # HTML decode text fields
         for col in df.columns:
@@ -249,37 +265,35 @@ class ZoteroExtractor(BaseExtractor):
         """
         self.translation_server_url = translation_server_url
         
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Check if this extractor can extract metadata from the given content.
         For Zotero extractor, we can extract from any web URL.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if the extractor can handle this content
         """
-        # Get URL from metadata
-        url = metadata.get("url", "")
+        # Get URL from article_metadata
+        url = fetcher_response.article_metadata.get("url", "")
         
         # Zotero translation server can attempt to extract metadata from any web URL
         return bool(url) and url.startswith(('http://', 'https://'))
     
-    async def extract(self, content: Any, metadata: Dict[str, Any]) -> Dict[str, Any]:
+    async def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata using the Zotero translation server.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object (not used by this extractor)
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Dict[str, Any]: Extracted metadata
+            ExtractorResponse: A standardized response object with extracted metadata
         """
-        # Get URL from metadata
-        url = metadata.get("url", "")
+        # Get URL from article_metadata
+        url = fetcher_response.article_metadata.get("url", "")
         # Try to contact the Zotero translation server
         try:
             response = await self._async_request(
@@ -297,30 +311,42 @@ class ZoteroExtractor(BaseExtractor):
                     # Clean and transform the data
                     cleaned_data = self._clean_zotero_data(zotero_data)
                     
-                    # Add additional information from metadata
+                    # Add additional information from article_metadata
                     cleaned_data.update({
-                        k: v for k, v in metadata.items() 
+                        k: v for k, v in fetcher_response.article_metadata.items() 
                         if k not in cleaned_data or is_empty_or_nan(cleaned_data[k])
                     })
                     
-                    return cleaned_data
+                    return self.create_response(metadata=cleaned_data)
                     
-            # Silently return empty result on failure
-            return {}
+            # Return error response on failure
+            return self.create_response(errors=["No data returned from Zotero translation server"])
             
-        except Exception:
-            # Silently return empty result on failure
-            return {}
+        except Exception as e:
+            # Return error response on failure
+            return self.create_response(errors=[f"Error extracting metadata with Zotero: {str(e)}"])
     
     async def _async_request(self, url, method="GET", **kwargs):
-        """Make an async HTTP request."""
-        loop = asyncio.get_event_loop()
-        return await loop.run_in_executor(
-            None, 
-            lambda: requests.request(method, url, **kwargs)
-        )
+        """
+        Make an async HTTP request using HTTPX.
+        
+        Args:
+            url: The URL to request
+            method: HTTP method (GET, POST, etc.)
+            **kwargs: Additional arguments to pass to the request
+            
+        Returns:
+            httpx.Response: The HTTP response
+        """
+        async with httpx.AsyncClient() as client:
+            if method.upper() == "GET":
+                return await client.get(url, **kwargs)
+            elif method.upper() == "POST":
+                return await client.post(url, **kwargs)
+            else:
+                return await client.request(method, url, **kwargs)
     
-    def _clean_zotero_data(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _clean_zotero_data(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         Clean and transform Zotero metadata.
         

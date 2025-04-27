@@ -1,6 +1,6 @@
 import re
 
-from ..utils.logging_setup import setup_logger
+from ..utils import setup_logger
 from .base_resolver import BaseUrlResolver
 
 logger = setup_logger(name=__name__)

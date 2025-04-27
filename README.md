@@ -67,8 +67,8 @@ poetry run enable-widgets
 Set up environment variables in `.env` file:
 
 ```
-AWS_ACCESS_KEY_ID=
-AWS_SECRET_ACCESS_KEY=
+OXYLABS_USERNAME=
+OXYLABS_PASSWORD=
 OPENAI_API_KEY=
 ```
 
@@ -90,18 +90,40 @@ npm start
 
 ```python
 from gtrex_scraper import GoogleScholarFetcher
+import asyncio
 
 # Initialize the fetcher
-fetcher = GoogleScholarFetcher(use_gateway=True)
+fetcher = GoogleScholarFetcher(use_proxy=True)
 
-# Search for articles
-results = fetcher.get_search_results("artificial intelligence ethics")
+# Search for articles and parse results in one operation
+async def search_and_parse():
+    df = await fetcher.fetch_and_parse_search("artificial intelligence ethics")
+    return df
 
-# Parse the results
-df = fetcher.parse_search_results()
+# Run the async function
+df = asyncio.run(search_and_parse())
 
 # Display the results
 print(df[['title', 'authors_source', 'cited_by', 'url']])
+```
+
+Alternatively, you can use the separate methods:
+
+```python
+import asyncio
+from gtrex_scraper import GoogleScholarFetcher
+
+# Initialize the fetcher
+fetcher = GoogleScholarFetcher(use_proxy=True)
+
+# Search for articles
+async def search_scholar():
+    results = await fetcher.get_search_results("artificial intelligence ethics")
+    df = fetcher.parse_results(results)
+    return df
+
+# Run the async function
+df = asyncio.run(search_scholar())
 ```
 
 ### Extracting Metadata
@@ -148,19 +170,21 @@ For backward compatibility with code using the old API:
 
 ```python
 from gtrex_scraper.adapters.legacy_adapter import LegacyGoogleScholarScraper
+import asyncio
 
 # Initialize the legacy adapter
-scraper = LegacyGoogleScholarScraper(use_gateway=True)
+scraper = LegacyGoogleScholarScraper(use_proxy=True)
 
-# Use the familiar old API
-scraper.get_search_results("artificial intelligence ethics")
-scraper.parse_search_results()
-scraper.get_zotero_metadata()
-scraper.clean_zotero_metadata()
+# Use the familiar old API with async methods
+async def search_with_legacy():
+    await scraper.get_search_results("artificial intelligence ethics")
+    scraper.parse_search_results()
+    scraper.get_zotero_metadata()
+    scraper.clean_zotero_metadata()
+    return await scraper.enrich_metadata()
 
-# Enrich metadata (async)
-import asyncio
-enriched_df = asyncio.run(scraper.enrich_metadata())
+# Run the async function
+enriched_df = asyncio.run(search_with_legacy())
 
 # Display results
 print(enriched_df[['title', 'abstractNote', 'doi']])
@@ -220,6 +244,8 @@ The refactored GTRex Scraper offers several improvements over the previous versi
 5. **Improved Error Handling**: More robust error handling and logging
 6. **Backward Compatibility**: Legacy adapters for existing code
 7. **Better Documentation**: Comprehensive documentation and examples
+8. **Async Implementation**: Fully async implementation for better performance
+9. **Proxy Rotation**: Automatic proxy rotation to avoid rate limiting
 
 ## Project Structure
 
@@ -261,4 +287,3 @@ src/gtrex_scraper/
     ├── logging_setup.py     # Logging configuration
     └── utils.py             # Common utility functions
 ```
-

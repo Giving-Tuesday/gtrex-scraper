@@ -1,5 +1,3 @@
-from typing import List
-
 from .base_resolver import BaseUrlResolver
 from .proquest_resolver import ProQuestResolver
 
@@ -13,7 +11,7 @@ class ResolverFactory:
         """
         Initialize with a list of available resolvers.
         """
-        self.resolvers: List[BaseUrlResolver] = [
+        self.resolvers: list[BaseUrlResolver] = [
             ProQuestResolver(),
         ]
     

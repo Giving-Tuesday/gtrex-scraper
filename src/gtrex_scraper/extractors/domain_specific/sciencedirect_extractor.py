@@ -8,11 +8,14 @@ and extracts metadata from their JSON state object.
 
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from bs4 import Comment
 
-from ...utils.utils import find_largest_json_dict
+from gtrex_scraper.core.priorities import PRIORITY_DOMAIN_SPECIFIC
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
+from gtrex_scraper.utils import find_largest_json_dict
+
 from ..base_extractor import BaseExtractor
 
 
@@ -22,6 +25,20 @@ class ScienceDirectExtractor(BaseExtractor):
     ScienceDirect uses a __PRELOADED_STATE__ variable in a script tag
     that contains detailed metadata about the article.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_DOMAIN_SPECIFIC
+    TYPE_MAP = {
+        "Research article": "journalArticle",
+        "Review article": "journalArticle",
+        "Short communication": "journalArticle",
+        "Chapter": "bookSection",
+        "Case report": "journalArticle",
+        "Editorial": "journalArticle",
+        "Letter to the editor": "journalArticle",
+        "Conference abstract": "conferencePaper",
+        "Data article": "dataset"
+    }
+    
     def _find_preloaded_state(self, soup):
         """Find the __PRELOADED_STATE__ data in either script or comment."""
         # Try script first
@@ -36,66 +53,69 @@ class ScienceDirectExtractor(BaseExtractor):
         
         return None
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the domain is from ScienceDirect and the content contains
         the __PRELOADED_STATE__ script.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content or not metadata:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         # Check if domain is from ScienceDirect
-        url = metadata.get("url", "")
-        domain = metadata.get("domain", "")
+        url = fetcher_response.article_metadata.get("url", "")
+        domain = fetcher_response.article_metadata.get("domain", "")
         
         if "sciencedirect.com" not in domain.lower() and "sciencedirect.com" not in url.lower():
             return False
             
         try:
-            soup = content
             json_data = self._find_preloaded_state(soup)
             return bool(json_data)
         except Exception:
             return False
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from ScienceDirect article pages.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
             
             # Find the data in either script or comment
             json_data = self._find_preloaded_state(soup)
             if not json_data:
-                return None
+                return self.create_response(errors=["No __PRELOADED_STATE__ data found"])
             
             # Parse and transform the data
             data = json.loads(json_data)
-            return self._transform_sciencedirect_data(data)
+            metadata = self._transform_sciencedirect_data(data)
+            return self.create_response(metadata=metadata)
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting metadata from ScienceDirect {url}: {e}")
-            return None
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting metadata from ScienceDirect {url}: {str(e)}"]
+            )
     
-    def _transform_sciencedirect_data(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _transform_sciencedirect_data(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         Transform ScienceDirect data to metadata dictionary.
         
@@ -143,19 +163,9 @@ class ScienceDirectExtractor(BaseExtractor):
         metadata["language"] = article.get("language", "en")
         
         # Extract item type
-        document_type_to_itemType = {
-            "Research article": "journalArticle",
-            "Review article": "journalArticle",
-            "Short communication": "journalArticle",
-            "Chapter": "bookSection",
-            "Case report": "journalArticle",
-            "Editorial": "journalArticle",
-            "Letter to the editor": "journalArticle",
-            "Conference abstract": "conferencePaper",
-            "Data article": "dataset"
-        }
+
         raw_type = article.get("documentTypeLabel", "").strip()
-        metadata["itemType"] = document_type_to_itemType.get(raw_type, "journalArticle")
+        metadata["itemType"] = self.TYPE_MAP.get(raw_type, "journalArticle")
         
         # Extract publisher
         publisher = (
@@ -174,7 +184,7 @@ class ScienceDirectExtractor(BaseExtractor):
         
         return metadata
     
-    def _extract_authors(self, authors_data: List) -> List[Dict[str, str]]:
+    def _extract_authors(self, authors_data: list) -> list[dict[str, str]]:
         """
         Extract authors from ScienceDirect authors data.
         
@@ -203,7 +213,7 @@ class ScienceDirectExtractor(BaseExtractor):
         
         return creators
     
-    def _extract_abstract(self, abstract_parts: List) -> Optional[str]:
+    def _extract_abstract(self, abstract_parts: list) -> str | None:
         """
         Extract abstract from ScienceDirect abstract parts.
         
@@ -239,7 +249,7 @@ class ScienceDirectExtractor(BaseExtractor):
 
         return None
     
-    def _extract_keywords(self, combined_items: Dict[str, Any]) -> List[Dict[str, str]]:
+    def _extract_keywords(self, combined_items: dict[str, Any]) -> list[dict[str, str]]:
         """
         Extract keywords from ScienceDirect combined items.
         

@@ -6,7 +6,9 @@ This extractor understands the specific structure of Guilford Journals pages
 and extracts metadata like abstracts and keywords.
 """
 
-from typing import Any, Dict, Optional
+
+from gtrex_scraper.core.priorities import PRIORITY_DOMAIN_SPECIFIC
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 
 from ..base_extractor import BaseExtractor
 
@@ -16,53 +18,55 @@ class GuilfordJournalsExtractor(BaseExtractor):
     Extracts metadata from Guilford Journals (guilfordjournals.com) article pages.
     Guilford Journals has specific HTML structure for abstracts which this extractor targets.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_DOMAIN_SPECIFIC
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the domain is from guilfordjournals.com and the content contains
         the expected elements.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content or not metadata:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         # Check if domain is from guilfordjournals.com
-        url = metadata.get("url", "")
-        domain = metadata.get("domain", "")
+        url = fetcher_response.article_metadata.get("url", "")
+        domain = fetcher_response.article_metadata.get("domain", "")
         
         if "guilfordjournals.com" not in domain.lower() and "guilfordjournals.com" not in url.lower():
             return False
             
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
                 
             # Check if we can find the expected elements
             return bool(soup.find("div", class_='abstractSection'))
         except Exception:
             return False
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from Guilford Journals article pages.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
             
             # Initialize metadata dictionary
             extracted_metadata = {}
@@ -95,9 +99,10 @@ class GuilfordJournalsExtractor(BaseExtractor):
                 if keywords:
                     extracted_metadata["tags"] = [kw.get_text(strip=True) for kw in keywords]
             
-            return extracted_metadata
+            return self.create_response(metadata=extracted_metadata)
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting metadata from guilfordjournals.com {url}: {e}")
-            return None
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting metadata from guilfordjournals.com {url}: {str(e)}"]
+            )

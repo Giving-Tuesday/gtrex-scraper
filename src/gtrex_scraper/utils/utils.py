@@ -3,29 +3,35 @@ Common utility functions and constants used throughout the scraper.
 """
 
 import asyncio
+import base64
+import inspect
 import json
+import math
+import os
 import re
 import unicodedata
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Literal
 from urllib.parse import urlparse
 
+import aiofiles
 import httpx
 import numpy as np
 import openai
 import pandas as pd
+import pymupdf
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from Levenshtein import jaro, jaro_winkler, ratio
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
+from titlecase import titlecase
 
-# Define project directory and documents directory
+from ..models import METADATA_EXTRACTION_SCHEMA, MetadataExtraction
+
+pymupdf.TOOLS.mupdf_display_errors(False)
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent.parent.parent
-DOCUMENTS_DIR = PROJECT_DIR / "documents"
 
-# Ensure documents directory exists
-DOCUMENTS_DIR.mkdir(parents=True, exist_ok=True)
-
-# Browser impersonation options for curl_cffi
 BROWSER_IMPERSONATIONS = [
     'chrome99', 'chrome100', 'chrome101', 'chrome104', 'chrome107', 
     'chrome110', 'chrome116', 'chrome119', 'chrome120', 'chrome123', 
@@ -34,6 +40,25 @@ BROWSER_IMPERSONATIONS = [
     'safari15_5', 'safari17_0', 'safari17_2_ios', 'safari18_0', 
     'safari18_0_ios', 'firefox133', 'firefox135'
 ]
+
+def get_oxylabs_proxy() -> dict | None:
+    """
+    Get Oxylabs proxy configuration from environment variables.
+    
+    Returns:
+        dict or None: Proxy configuration dictionary or None if credentials are not available
+    """
+    load_dotenv()
+    OXYLABS_USERNAME = os.getenv('OXYLABS_USERNAME')
+    OXYLABS_PASSWORD = os.getenv('OXYLABS_PASSWORD')
+
+    if not OXYLABS_USERNAME or not OXYLABS_PASSWORD:
+        return None
+        
+    return {
+        "http": f"http://customer-{OXYLABS_USERNAME}-cc-ca:{OXYLABS_PASSWORD}@pr.oxylabs.io:7777",
+        "https": f"http://customer-{OXYLABS_USERNAME}-cc-ca:{OXYLABS_PASSWORD}@pr.oxylabs.io:7777"
+    }
 
 def extract_domain(url: str) -> str:
     """
@@ -60,7 +85,7 @@ def extract_domain(url: str) -> str:
     except Exception:
         return ""
 
-def extract_doi(text: str) -> Optional[str]:
+def extract_doi(text: str) -> str | None:
     """
     Extract a DOI from a string using a regular expression.
     """
@@ -93,7 +118,7 @@ def extract_doi(text: str) -> Optional[str]:
 
     return doi
 
-def arxiv_url_to_doi(arxiv_url: str) -> Optional[str]:
+def arxiv_url_to_doi(arxiv_url: str) -> str | None:
     """
     Convert an arXiv URL to a DOI URL.
     """
@@ -107,7 +132,7 @@ def arxiv_url_to_doi(arxiv_url: str) -> Optional[str]:
     else:
         return None
 
-def nature_url_to_doi(nature_url: str) -> Optional[str]:
+def nature_url_to_doi(nature_url: str) -> str | None:
     """
     Convert a Nature URL to a DOI URL.
     """
@@ -121,7 +146,7 @@ def nature_url_to_doi(nature_url: str) -> Optional[str]:
     else:
         return None
 
-def ssrn_url_to_doi(ssrn_url: str) -> Optional[str]:
+def ssrn_url_to_doi(ssrn_url: str) -> str | None:
     """
     Convert an SSRN URL to a DOI URL.
     """
@@ -135,7 +160,7 @@ def ssrn_url_to_doi(ssrn_url: str) -> Optional[str]:
     else:
         return None
 
-async def validate_dois(dois: List[str]) -> List[Dict]:
+async def validate_dois(dois: list[str]) -> list[dict]:
     """
     Validate a list of DOIs by checking if they resolve to a URL.
     
@@ -145,7 +170,7 @@ async def validate_dois(dois: List[str]) -> List[Dict]:
     Returns:
         List[Dict]: List of dictionaries with validation results
     """
-    async def is_valid_doi(client, doi: str) -> Dict:
+    async def is_valid_doi(client, doi: str) -> dict:
         if not isinstance(doi, str):
             return {"doi": None, "valid": False, "error": None}
 
@@ -162,7 +187,7 @@ async def validate_dois(dois: List[str]) -> List[Dict]:
         return await asyncio.gather(*tasks)
     
     
-def compare_text_similarity(text1: str, text2: str) -> Dict[str, float]:
+def compare_text_similarity(text1: str, text2: str) -> dict[str, float]:
     """
     Compare the similarity between two text strings using multiple methods.
     
@@ -198,7 +223,6 @@ def compare_cols(df: pd.DataFrame, col_x: str, col_y: str) -> pd.DataFrame:
     Returns:
         pd.DataFrame: DataFrame with similarity scores
     """
-    from titlecase import titlecase
     
     # Filter to rows where both columns have values and are different
     f = df[(df[col_x].notna()) & (df[col_y].notna()) & (df[col_x] != df[col_y])][[col_x, col_y]]
@@ -288,7 +312,7 @@ def normalize(s: str) -> str:
     # 4 Remove HTML tags
     s = re.sub(r'<.*?>', '', s)
     # 5) Remove punctuation (optional—tweak the regex as you like)
-    s = re.sub(r'[^\w\s]', '', s)
+    s = re.sub(r'[^\w\s]', ' ', s)
     # 6) Collapse all whitespace to single spaces
     s = re.sub(r'\s+', ' ', s)
     # 7) Strip ends
@@ -308,7 +332,7 @@ def is_empty_or_nan(value):
     """
     # Handle array-like objects
     try:
-        if hasattr(value, '__iter__') and not isinstance(value, (str, dict, bytes)):
+        if hasattr(value, '__iter__') and not isinstance(value, str | dict | bytes):
             if len(value) == 0:
                 return True
             return pd.isna(value).all()
@@ -333,7 +357,7 @@ def is_empty_or_nan(value):
             return True
         return all(is_empty_or_nan(v) for v in value)
 
-    if isinstance(value, (str, list, set)) and not value:
+    if isinstance(value, str | list | set) and not value:
         return True        
     return False
 
@@ -387,61 +411,10 @@ def difference_dataframe(dict1, dict2, output_key_difference=False, dict1name=No
     return df
 
 
-
-async def match_schema_ai(input_data: Union[dict,str], model='o4-mini'):
+async def match_schema_ai(input_data: dict | str, model='o4-mini'):
     load_dotenv()
     client = openai.AsyncOpenAI()
-    class SchemaMatchingKeys(BaseModel):
-        title: Optional[str] = None
-        link: Optional[str] = None
-        description: Optional[str] = None
-        doi: Optional[str] = None
-        url: Optional[str] = None
-        pdf_url: Optional[str] = None
-        itemType: Optional[str] = None
-        creators: Optional[str] = None
-        tags: Optional[str] = None
-        abstractNote: Optional[str] = None
-        date: Optional[str] = None
-        publicationTitle: Optional[str] = None
-        journalAbbreviation: Optional[str] = None
-        volume: Optional[str] = None
-        issue: Optional[str] = None
-        language: Optional[str] = None
-        pages: Optional[str] = None
-        ISSN: Optional[str] = None
-        libraryCatalog: Optional[str] = None
-        accessDate: Optional[str] = None
-        shortTitle: Optional[str] = None
-        extra: Optional[str] = None
-        university: Optional[str] = None
-        thesisType: Optional[str] = None
-        numPages: Optional[str] = None
-        ISBN: Optional[str] = None
-        publisher: Optional[str] = None
-        genre: Optional[str] = None
-        series: Optional[str] = None
-        repository: Optional[str] = None
-        archiveID: Optional[str] = None
-        rights: Optional[str] = None
-        institution: Optional[str] = None
-        place: Optional[str] = None
-        archiveLocation: Optional[str] = None
-        proceedingsTitle: Optional[str] = None
-        conferenceName: Optional[str] = None
-        bookTitle: Optional[str] = None
-        edition: Optional[str] = None
-        start_page: Optional[str] = None
-        end_page: Optional[str] = None
-        date_published_print: Optional[str] = None
-        date_published_online: Optional[str] = None
-        ISSN_print: Optional[str] = None
-        ISSN_electronic: Optional[str] = None
-        ISBN_print: Optional[str] = None
-        ISBN_electronic: Optional[str] = None
-
     if isinstance(input_data, dict):
-        input_mode = "json"
         content = json.dumps(input_data)
         system_content = (
             "You are an expert in metadata schema matching. "
@@ -453,7 +426,6 @@ async def match_schema_ai(input_data: Union[dict,str], model='o4-mini'):
             "Do not extract values—only the keys that would lead to those values."
         )
     elif isinstance(input_data, str):
-        input_mode = "html"
         content = input_data
         system_content = (
             "You are an expert in HTML parsing and schema matching. "
@@ -473,36 +445,22 @@ async def match_schema_ai(input_data: Union[dict,str], model='o4-mini'):
         {"role": "user", "content": content}
     ]
 
-    field_names = SchemaMatchingKeys.model_fields.keys()
-    schema_json = {
-        "type": "object",
-        "properties": {name: {"type": ["string", "null"]} for name in field_names},
-        "required": list(field_names),
-        "additionalProperties": False,
-    }
     response = await client.responses.create(
         model=model,
         input=messages,
-        text={
-            "format": {
-                "type": "json_schema",
-                "name": "matched_schema",
-                "schema": schema_json,
-                "strict": True
-            }
-        },
+        text=METADATA_EXTRACTION_SCHEMA
     )
     try:
-        SchemaMatchingKeys.model_validate(json.loads(response.output_text))
+        MetadataExtraction.model_validate(json.loads(response.output_text))
         return json.loads(response.output_text)
     except ValidationError as e:
         print(f"Validation error: {e}")
         raise
 
 
-async def classify_row(client, row, model='o4-mini'):
+async def classify_row(client, row, semaphore, model='o4-mini'):
+
     CLASSIFICATION_PROMPT = "**Steps**\n\n1. **Review the Title and Abstract**  \n   Read the title and abstract carefully to understand the article’s focus.\n\n2. **Apply Classification Criteria**  \n   - **In Scope:** The article discusses generosity, philanthropy, charitable giving, volunteering, or nonprofit/social‑sector insights (e.g., donation patterns, volunteer engagement, social impact of nonprofits).  \n   - **Out of Scope:** The article does not meaningfully relate to the above topics (e.g., technology, medicine, business unrelated to giving; promotional content for commercial products/services).\n\n3. **Determine Final Classification**  \n   Conclude with either \"In Scope\" or \"Out of Scope\"\n\n---\n\n**Output Format**\n\n- **Final Classification:** “In Scope” or “Out of Scope”\n\n---\n\n**Examples**\n\n**Example 1**  \n- **Title:** “Volunteerism and Social Capital in Urban Communities”  \n- **Abstract:** “This study examines how volunteer engagement in city neighborhoods contributes to building social trust and networks. Findings indicate that higher volunteer participation is correlated with greater civic cohesion and charitable activities within communities.”  \n- **Final Classification:** In Scope\n\n**Example 2**  \n- **Title:** “Advances in Quantum Computing Algorithms for Data Encryption”  \n- **Abstract:** “We propose a novel quantum algorithm that significantly improves data encryption speed and security. The paper discusses computational complexity and provides simulation results outperforming classical algorithms.”  \n- **Final Classification:** Out of Scope\n\n**Example 3**  \n- **Title:** “Corporate Social Responsibility and Employee Giving: A Case Study of Workplace Donation Programs”  \n- **Abstract:** “This article explores how a company’s CSR initiatives, specifically workplace giving campaigns and donation matching, affect employee engagement. Through surveys and interviews, it analyzes the increase in charitable contributions and the motivational factors for employees when employers actively support philanthropy.”  \n- **Final Classification:** In Scope\n\n**Example 4**  ss\n- **Title:** “What explains ‘generosity’ in the public financing of high‑tech drugs? An empirical investigation of 25 OECD countries and 11 controversial drugs”  \n- **Abstract:** “In times of increasing cost pressures, public healthcare systems in OECD countries face the question of whether and to which extent new high‑tech drugs are to be financed within their public healthcare systems. Systematic empirical research that explains across‑country variation in these decisions is, however, almost non‑existent. We analyse an original dataset that contains coverage decisions for 11 controversial drugs in 25 OECD countries using multilevel modelling. Our results indicate that the ‘generosity’ with which controversial new drugs are publicly financed is unrelated to a country’s wealth and general expenditure levels for healthcare. However, healthcare systems financed through social insurance contributions tend to be more generous than tax‑financed ones. Moreover, we uncover evidence suggesting that the institutional characteristics of the decision‑making process matter systematically for decisions on whether to finance controversial drugs.”  \n- **Final Classification:** Out of Scope\n\n#Notes\n\n- The scope may be defined by specific keywords, fields of study, or themes. Adapt the classification criteria accordingly.\n- Consider variations or synonyms in language that may imply relevance to the scope even if the exact keywords are not used.\n\n\nRemember: ONLY output either \"In Scope\" or \"Out of Scope\""
-    semaphore = asyncio.Semaphore(20)  # limit to 5 concurrent requests
     async with semaphore:
         response = await client.responses.create(
             model=model,
@@ -525,10 +483,96 @@ async def classify_row(client, row, model='o4-mini'):
                 "strict": True,
             }
         }
-     )
+        )
         return json.loads(response.output_text)
 
+
 async def classify_all_rows(df, model='o4-mini'):
+    semaphore = asyncio.Semaphore(20)
     client = openai.AsyncOpenAI()
-    tasks = [classify_row(client, row, model=model) for _, row in df.iterrows()]
+    tasks = [classify_row(client, row, semaphore, model=model) for _, row in df.iterrows()]
     return await asyncio.gather(*tasks)
+
+def get_first_20percent_of_pages(html: str) -> str:
+    soup = BeautifulSoup(html, 'lxml')
+    anchors = soup.find_all('a', {'name': True}, string=re.compile(r'Page \d+'))
+    total_pages = max([int(a['name']) for a in anchors]) if anchors else 0
+    stop_page = min(20, max(2, math.ceil(total_pages * 0.2)))
+    stop_tag = soup.find('a', {'name': str(stop_page)})
+    return str(soup).split(str(stop_tag))[0] + str(stop_tag)
+
+
+async def get_first_20percent_text(pdf_path: str) -> str:
+    def _read_pdf():
+        doc = pymupdf.open(pdf_path)
+        end_page = min(20, max(1, math.ceil(len(doc) * 0.2)))
+        return '\n'.join(doc[i].get_text() for i in range(end_page))
+    
+    return await asyncio.to_thread(_read_pdf)
+
+
+async def encode_image(image_path: str) -> str:
+    async with aiofiles.open(image_path, 'rb') as f:
+        content = await f.read()
+        return base64.b64encode(content).decode('utf-8')
+    
+
+async def extract_values_ai(input_data: str, input_type: Literal['html', 'image', 'pdf'] = 'html', model: str = 'o4-mini'):
+
+    load_dotenv()
+    client = openai.AsyncOpenAI()
+
+    template = (
+        'You are an expert in {domain} parsing. '
+        'You will be given {input_desc}. '
+        'Your task is to extract the actual values for each field in the target schema. '
+        'Return a JSON object matching the schema, with each key set to the extracted string (or null if not found).'
+    )
+    mappings = {
+        'html': {
+            'domain': 'HTML',
+            'desc': 'the first 20% of HTML content by pages',
+            'payload': get_first_20percent_of_pages
+        },
+        'image': {
+            'domain': 'image',
+            'desc': 'an image of an article’s first page',
+            'payload': lambda path: [
+                {'type': 'input_text', 'text': 'Here is the image:'},
+                {'type': 'input_image', 'image_url': f'data:image/jpeg;base64,{encode_image(path)}'}
+            ]
+        },
+        'pdf': {
+            'domain': 'PDF',
+            'desc': 'the first few pages (20%) of an article PDF’s text',
+            'payload': get_first_20percent_text
+        }
+    }
+    info = mappings.get(input_type)
+    if not info:
+        raise ValueError(f'Unsupported input_type: {input_type}')
+
+
+    system_content = template.format(domain=info['domain'], input_desc=info['desc'])
+    payload_func = info['payload']
+    if inspect.iscoroutinefunction(payload_func):
+        user_payload = await payload_func(input_data)
+    else:
+        user_payload = payload_func(input_data)
+
+    messages = [
+        {'role': 'system', 'content': system_content},
+        {'role': 'user', 'content': user_payload},
+    ]
+
+    response = await client.responses.create(
+        model=model,
+        input=messages,
+        text=METADATA_EXTRACTION_SCHEMA
+    )
+    try:
+        MetadataExtraction.model_validate(json.loads(response.output_text))
+        return json.loads(response.output_text)
+    except ValidationError as e:
+        print(f"Validation error: {e}")
+        raise

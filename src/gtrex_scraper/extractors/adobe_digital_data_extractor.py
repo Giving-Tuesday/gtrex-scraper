@@ -7,9 +7,12 @@ structured metadata about articles and content.
 """
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from ..utils.utils import find_largest_json_dict
+from gtrex_scraper.core.priorities import PRIORITY_ADOBE
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
+
+from ..utils import find_largest_json_dict
 from .base_extractor import BaseExtractor
 
 
@@ -18,6 +21,8 @@ class AdobeDigitalDataExtractor(BaseExtractor):
     Extracts metadata from Adobe Digital Data script tags in HTML content.
     Particularly useful for sites that use Adobe Analytics and embed structured metadata.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_ADOBE
     TYPE_MAP = {
         'article': 'journalArticle',
         'journal': 'journalArticle',
@@ -30,24 +35,23 @@ class AdobeDigitalDataExtractor(BaseExtractor):
     }
 
     
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the content contains a script tag with ID "adobeDigitalData".
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
                 
             # Check if there's an Adobe Digital Data script tag in the content
             script = soup.select_one("#adobeDigitalData")
@@ -55,26 +59,27 @@ class AdobeDigitalDataExtractor(BaseExtractor):
         except Exception:
             return False
 
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from Adobe Digital Data script tags.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
                 
             # Find the Adobe Digital Data script tag
             script = soup.select_one("#adobeDigitalData")
             
             if not script:
-                return None
+                return self.create_response(errors=["No Adobe Digital Data script found"])
                 
             try:
                 # Extract and parse Adobe Digital Data
@@ -83,21 +88,22 @@ class AdobeDigitalDataExtractor(BaseExtractor):
                 
                 # Check if we have valid content data
                 if not data or 'content' not in data:
-                    return None
+                    return self.create_response(errors=["No valid content data in Adobe Digital Data"])
                     
                 # Transform the data to metadata
-                return self._transform_adobe_data_to_metadata(data)
+                metadata = self._transform_adobe_data_to_metadata(data)
+                return self.create_response(metadata=metadata)
             except (json.JSONDecodeError, Exception) as e:
-                print(f"Error parsing Adobe Digital Data JSON: {e}")
-                return None
+                return self.create_response(errors=[f"Error parsing Adobe Digital Data JSON: {str(e)}"])
             
         except Exception as e:
-            # If extraction fails, return None
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting Adobe Digital Data metadata from {url}: {e}")
-            return None
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting Adobe Digital Data metadata from {url}: {str(e)}"]
+            )
     
-    def _transform_adobe_data_to_metadata(self, data: Dict[str, Any]) -> Dict[str, Any]:
+    def _transform_adobe_data_to_metadata(self, data: dict[str, Any]) -> dict[str, Any]:
         """
         Transform Adobe Digital Data to metadata dictionary.
         
@@ -154,7 +160,7 @@ class AdobeDigitalDataExtractor(BaseExtractor):
         
         return metadata
     
-    def _extract_topics(self, topics: List[Dict[str, Any]]) -> List[str]:
+    def _extract_topics(self, topics: list[dict[str, Any]]) -> list[str]:
         """
         Extract topics from Adobe Digital Data.
         
@@ -172,7 +178,7 @@ class AdobeDigitalDataExtractor(BaseExtractor):
                 
         return tags
     
-    def _extract_creators(self, data: Dict[str, Any]) -> List[Dict[str, str]]:
+    def _extract_creators(self, data: dict[str, Any]) -> list[dict[str, str]]:
         """
         Extract creators from Adobe Digital Data.
         This is a placeholder method as the example data doesn't show authors,

@@ -7,11 +7,13 @@ and extracts metadata like titles, authors, publication details, etc.
 """
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any
 
 import pandas as pd
 from bs4 import BeautifulSoup
 
+from gtrex_scraper.core.priorities import PRIORITY_DOMAIN_SPECIFIC
+from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 from gtrex_scraper.utils import has_value
 
 from ..base_extractor import BaseExtractor
@@ -22,6 +24,9 @@ class ProQuestExtractor(BaseExtractor):
     Extracts metadata from ProQuest (search.proquest.com) article pages.
     ProQuest has specific HTML structure for article metadata which this extractor targets.
     """
+    IO_BOUND = False
+    PRIORITY = PRIORITY_DOMAIN_SPECIFIC
+    
     FIELD_MAP = {
         "Title": "title",
         "Author": "creators",
@@ -40,50 +45,52 @@ class ProQuestExtractor(BaseExtractor):
         "year": re.compile(r"\(?(\d{4})\)"),
         "pages": re.compile(r":\s*(\d+)[–-](\d+)")
     }
-    def can_extract(self, content: Any, metadata: Dict[str, Any]) -> bool:
+
+    def can_extract(self, fetcher_response: FetcherResponse) -> bool:
         """
         Determine if this extractor can extract metadata from the given content.
         It can extract if the domain is from search.proquest.com and the content contains
         any of the expected elements for either parsing method.
         
         Args:
-            content: The content to analyze, typically a BeautifulSoup object
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
             bool: True if this extractor can extract metadata, False otherwise
         """
-        if not content or not metadata:
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return False
             
         # Check if domain is from search.proquest.com
-        url = metadata.get("url", "")
-        domain = metadata.get("domain", "")
+        url = fetcher_response.article_metadata.get("url", "")
+        domain = fetcher_response.article_metadata.get("domain", "")
         
         if "proquest.com" not in domain.lower() and "proquest.com" not in url.lower():
             return False
             
         try:
-            # Use the BeautifulSoup object directly
-            soup = content
             return any([has_value(self.parse_proquest_docview(soup)), has_value(self.parse_proquest_openview(soup))])
         except Exception:
             return False
     
-    def extract(self, content: Any, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from ProQuest article pages by trying both parsing methods
         and combining the results, with preference for docview values on conflicts.
         
         Args:
-            content: The BeautifulSoup object to extract metadata from
-            metadata: The metadata dictionary containing information such as 'url' and 'domain'
+            fetcher_response: The response of the fetcher that obtained this data
             
         Returns:
-            Optional[Dict[str, Any]]: A dictionary containing metadata fields or None if extraction fails
+            ExtractorResponse: A standardized response object with extracted metadata
         """
         try:
-            soup = content
+            # Get the soup object from the fetcher response
+            soup = fetcher_response.soup
+            if not soup:
+                return self.create_response(errors=["No HTML content available"])
             extracted_metadata = {}
             
             try:
@@ -103,15 +110,17 @@ class ProQuestExtractor(BaseExtractor):
                 print(f"Error in parse_proquest_docview: {e}")
                 
             if not extracted_metadata:
-                return None
+                return self.create_response(errors=["No metadata could be extracted"])
                 
-            return extracted_metadata
+            return self.create_response(metadata=extracted_metadata)
         except Exception as e:
-            url = metadata.get("url", "unknown")
-            print(f"Error extracting metadata from search.proquest.com {url}: {e}")
-            return None
+            # If extraction fails, return error response
+            url = fetcher_response.article_metadata.get("url", "unknown")
+            return self.create_response(
+                errors=[f"Error extracting metadata from search.proquest.com {url}: {str(e)}"]
+            )
         
-    def parse_proquest_openview(self, soup: BeautifulSoup) -> Dict[str, Any]:
+    def parse_proquest_openview(self, soup: BeautifulSoup) -> dict[str, Any]:
         """
         Parse metadata from ProQuest page structure.
 
@@ -193,7 +202,7 @@ class ProQuestExtractor(BaseExtractor):
                 try:
                     d = pd.to_datetime(yr_m.group(0), errors="coerce")
                     result["date"] = d.strftime("%Y-%m-%d") if not pd.isna(d) else yr_m.group(0)
-                except:
+                except ValueError:
                     result["date"] = yr_m.group(0)
             if pg_m:
                 result["start_page"], result["end_page"] = pg_m.group(1), pg_m.group(2)
@@ -223,7 +232,7 @@ class ProQuestExtractor(BaseExtractor):
         return result
 
     
-    def parse_proquest_docview(self, soup: BeautifulSoup) -> Dict[str, Any]:
+    def parse_proquest_docview(self, soup: BeautifulSoup) -> dict[str, Any]:
         """
         Parse metadata from ProQuest page structure.
         Args:

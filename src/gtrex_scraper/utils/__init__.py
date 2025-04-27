@@ -11,25 +11,42 @@ Key Components:
 - Text processing and cleaning functions
 - Common helper functions
 """
+from pathlib import Path
 
 from .logging_setup import SearchTermFilter, configure_third_party_loggers, setup_logger
 from .utils import (
-    PROJECT_DIR,
+    classify_all_rows,
+    compare_text_similarity,
     extract_doi,
     extract_domain,
+    extract_values_ai,
+    find_largest_json_dict,
+    get_oxylabs_proxy,
     has_value,
     is_empty_or_nan,
+    load_dotenv,
     normalize,
 )
 
+PROJECT_DIR = Path(__file__).resolve().parent.parent.parent.parent
+DOCUMENTS_DIR = PROJECT_DIR / "documents"
+DOCUMENTS_DIR.mkdir(parents=True, exist_ok=True)
+load_dotenv()
+
 __all__ = [
-    "extract_domain",
     "extract_doi",
-    "is_empty_or_nan",
+    "extract_domain",
+    "extract_values_ai",
+    "find_largest_json_dict",
     "has_value",
+    "is_empty_or_nan",
+    "normalize",
     "PROJECT_DIR",
+    "DOCUMENTS_DIR",
     "setup_logger",
     "configure_third_party_loggers",
-    "normalize",
-    "SearchTermFilter"
+    "SearchTermFilter",
+    "get_oxylabs_proxy",
+    "compare_text_similarity",
+    "classify_all_rows",
 ]
