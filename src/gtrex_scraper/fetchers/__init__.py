@@ -15,8 +15,10 @@ Key Components:
 """
 
 from .base_fetcher import BaseFetcher
+from .caching_fetcher_factory import CachingFetcherFactory
 from .curl_fetcher import CurlFetcher
 from .fallback_fetcher import FallbackFetcher
+from .fast_playwright_fetcher import FastPlaywrightFetcher
 from .fetcher_factory import FetcherFactory
 from .http_fetcher import HttpFetcher
 from .playwright_fetcher import PlaywrightFetcher
@@ -27,5 +29,7 @@ __all__ = [
     "PlaywrightFetcher",
     "CurlFetcher",
     "FallbackFetcher",
-    "FetcherFactory"
+    "FetcherFactory",
+    "CachingFetcherFactory",
+    "FastPlaywrightFetcher",
 ]

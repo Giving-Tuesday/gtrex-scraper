@@ -79,7 +79,7 @@ class TandfonlineExtractor(BaseExtractor):
             # Extract keywords
             keywords_element = soup.find("div", class_='hlFld-KeywordText')
             if keywords_element:
-                metadata["tags"] = [keyword.string for keyword in keywords_element.find_all("li")]
+                metadata["tags"] = [keyword.get_text(strip=True) for keyword in keywords_element.find_all("li")]
             
             return self.create_response(metadata=metadata)
         except Exception as e:

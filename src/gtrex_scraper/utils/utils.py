@@ -54,10 +54,19 @@ def get_oxylabs_proxy() -> dict | None:
 
     if not OXYLABS_USERNAME or not OXYLABS_PASSWORD:
         return None
-        
-    return {
+
+    http_proxy_dict = {
         "http": f"http://customer-{OXYLABS_USERNAME}-cc-ca:{OXYLABS_PASSWORD}@pr.oxylabs.io:7777",
         "https": f"http://customer-{OXYLABS_USERNAME}-cc-ca:{OXYLABS_PASSWORD}@pr.oxylabs.io:7777"
+    }
+    browser_proxy_dict = {
+        "server": "http://pr.oxylabs.io:7777",
+        "username": f"customer-{OXYLABS_USERNAME}-cc-ca",
+        "password": OXYLABS_PASSWORD,
+    }
+    return {
+        "http": http_proxy_dict,
+        "browser": browser_proxy_dict
     }
 
 def extract_domain(url: str) -> str:

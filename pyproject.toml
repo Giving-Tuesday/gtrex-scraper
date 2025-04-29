@@ -28,6 +28,10 @@ dependencies = [
     "ipywidgets (>=8.1.6,<9.0.0)",
     "pymupdf (>=1.25.5,<2.0.0)",
     "aiofiles (>=24.1.0,<25.0.0)",
+    "playwright (>=1.51.0,<2.0.0)",
+    "sanitize-filename (>=1.2.0,<2.0.0)",
+    "tenacity (>=9.1.2,<10.0.0)",
+    "fake-useragent (>=2.2.0,<3.0.0)",
 ]
 
 
@@ -45,56 +49,25 @@ ruff = "^0.11.7"
 enable-widgets = "gtrex_scraper.scripts:enable_widgets"
 
 [tool.ruff]
-# Enable flake8-bugbear (`B`) rules.
-select = ["E", "F", "B", "I", "N", "UP", "TCH"]
-
-ignore = ["E501"]
-# Exclude a variety of commonly ignored directories.
-exclude = [
-    ".bzr",
-    ".direnv",
-    ".eggs",
-    ".git",
-    ".git-rewrite",
-    ".hg",
-    ".mypy_cache",
-    ".nox",
-    ".pants.d",
-    ".pytype",
-    ".ruff_cache",
-    ".svn",
-    ".tox",
-    ".venv",
-    "__pypackages__",
-    "_build",
-    "buck-out",
-    "build",
-    "dist",
-    "node_modules",
-    "venv",
-]
-# Same as Black.
-line-length = 88
-# Allow unused variables when underscore-prefixed.
-dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
-# Assume Python 3.13
 target-version = "py313"
+line-length = 88
 
-[tool.ruff.mccabe]
-# Unlike Flake8, default to a complexity level of 10.
-max-complexity = 10
-
-# Enable auto-fixing
 [tool.ruff.lint]
-# Enable autofix for all enabled rules (when `--fix`) is provided.
+select = ["E", "F", "B", "I", "N", "UP", "TCH"]
+ignore = ["E501"]
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 fixable = ["ALL"]
 unfixable = []
+mccabe = { max-complexity = 10 }
+exclude = [
+    ".bzr", ".direnv", ".eggs", ".git", ".git-rewrite", ".hg",
+    ".mypy_cache", ".nox", ".pants.d", ".pytype", ".ruff_cache",
+    ".svn", ".tox", ".venv", "__pypackages__", "_build",
+    "buck-out", "build", "dist", "node_modules", "venv",
+]
 
-# Rules configuration
 [tool.ruff.lint.isort]
 known-first-party = ["gtrex_scraper"]
 
-# Per-file-ignores
 [tool.ruff.lint.per-file-ignores]
-# Ignore specific rules in tests
 "tests/**/*.py" = ["E501"]

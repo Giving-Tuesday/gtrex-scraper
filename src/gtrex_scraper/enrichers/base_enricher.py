@@ -351,7 +351,7 @@ class BaseEnricher(ABC):
             if proxies:
                 async with httpx.AsyncClient(
                     headers={**self.HEADERS, **{'Connection': 'close'}},
-                    proxy=proxies['http'],
+                    proxy=proxies['http']['http'],
                     follow_redirects=True
                 ) as client:
                     tasks = []

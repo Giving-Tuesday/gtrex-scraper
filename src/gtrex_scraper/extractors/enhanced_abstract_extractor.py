@@ -176,7 +176,7 @@ class EnhancedAbstractExtractor(BaseExtractor):
             elif matching_tags:
                 # Check if the first matching tag is a string or an element
                 if hasattr(matching_tags[0], 'string') and matching_tags[0].string:
-                    full_abstract = matching_tags[0].string
+                    full_abstract = matching_tags[0].get_text(strip=True)
                 else:
                     full_abstract = matching_tags[0].get_text(strip=True)
             else:

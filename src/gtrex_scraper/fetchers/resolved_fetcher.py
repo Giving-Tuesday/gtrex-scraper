@@ -20,8 +20,9 @@ class ResolvedFetcher(BaseFetcher):
     First fetches with the base fetcher, then resolves the URL if needed, then fetches again.
     """
     
-    def __init__(self, base_fetcher):
+    def __init__(self, base_fetcher, use_proxy=None):
         """Initialize with a base fetcher to wrap."""
+        super().__init__(use_proxy=use_proxy)
         self.base_fetcher = base_fetcher
         self.resolver_factory = ResolverFactory()
     

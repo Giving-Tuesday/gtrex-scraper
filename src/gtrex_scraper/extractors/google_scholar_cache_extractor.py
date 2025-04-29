@@ -56,7 +56,7 @@ class GoogleScholarCacheExtractor(BaseExtractor):
                 
             logger.info(f"Fetching Google Scholar cached URL: {cached_url}")
             
-            proxies = get_oxylabs_proxy()
+            proxies = get_oxylabs_proxy()['http']
             client_kwargs = {
                 "headers": {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"}
             }

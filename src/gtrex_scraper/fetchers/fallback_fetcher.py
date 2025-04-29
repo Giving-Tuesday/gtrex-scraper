@@ -5,7 +5,12 @@ A simple progressive fetcher that tries different fetching methods in sequence:
 1. First try with regular HTTP requests
 2. If that returns a 403 status code, try with curl requests
 3. If that still returns a 403, use Playwright as a last resort
+
+Note: If a timeout error occurs with any fetcher, we immediately return an error
+response instead of trying other fetchers.
 """
+
+import asyncio
 
 import httpx
 
@@ -31,14 +36,22 @@ class FallbackFetcher(BaseFetcher):
         "apha.confex.com",        
     ]
 
-    def __init__(self):
+    def __init__(self, cache_update_callback=None, use_proxy=None):
         """
         Initialize the fallback fetcher with the sequence of fetchers to try.
+        
+        Args:
+            cache_update_callback: Optional callback function to update domain-fetcher cache.
+                                    Function signature: cache_update_callback(domain: str, fetcher_name: str)
+            use_proxy: Whether to use a proxy for fetching
         """
         # Create instances of the fetchers we'll use
-        self.http_fetcher = HttpFetcher()
-        self.curl_fetcher = CurlFetcher()
-        self.playwright_fetcher = PlaywrightFetcher()
+        self.http_fetcher = HttpFetcher(use_proxy)
+        self.curl_fetcher = CurlFetcher(use_proxy)
+        self.playwright_fetcher = PlaywrightFetcher(use_proxy)
+        
+        # Store the callback for cache updates
+        self.cache_update_callback = cache_update_callback
     
     def can_fetch(self, article_info) -> bool:
         """
@@ -83,6 +96,9 @@ class FallbackFetcher(BaseFetcher):
                 playwright_response = await self.playwright_fetcher.fetch(article_metadata)
                 if playwright_response.text:
                     logger.info(f"✅ Successfully fetched {url} with PlaywrightFetcher ({len(playwright_response.text)} bytes)")
+                    # Update cache if callback provided
+                    if self.cache_update_callback and domain:
+                        self.cache_update_callback(domain, "PlaywrightFetcher")
                     return playwright_response
                 else:
                     logger.warning(f"PlaywrightFetcher failed for {url}")
@@ -96,6 +112,29 @@ class FallbackFetcher(BaseFetcher):
                 errors=["Playwright fetcher failed for Playwright-only domain"]
             )
         
+        # Helper method to check if an exception is a timeout or connection error
+        def is_timeout_or_connection_error(exception):
+            """Check if an exception is a timeout or connection error."""
+            error_str = str(exception).lower()
+            
+            # If error message is empty, treat as a timeout
+            if not error_str:
+                return True
+                
+            # Indicators for timeout or connection issues
+            error_indicators = [
+                # Timeout indicators
+                "timeout", "timed out", "read timeout", "connect timeout",
+                "connection timeout", "operation timed out",
+                # Connection error indicators
+                "connection reset", "connection refused", "connection error",
+                "failed to connect", "connection closed", "recv failure",
+                "connection aborted", "eof", "broken pipe"
+            ]
+            
+            # Check if any indicator is in the error message
+            return any(indicator in error_str for indicator in error_indicators)
+        
         # 1. First try with regular HTTP requests
         http_response = None
         try:
@@ -105,12 +144,23 @@ class FallbackFetcher(BaseFetcher):
 
             if self._is_valid_response(http_response):
                 logger.info(f"✅ Successfully fetched {url} with HttpFetcher")
+                # Update cache if callback provided
+                if self.cache_update_callback and domain:
+                    self.cache_update_callback(domain, "HttpFetcher")
                 return http_response
             else:
                 logger.warning(f"HttpFetcher failed to return valid content for {url}")
 
         except Exception as e:
             logger.error(f"Error with HttpFetcher: {str(e)}")
+            # If it's a timeout or connection error, return immediately with an error response
+            if is_timeout_or_connection_error(e) or isinstance(e, asyncio.TimeoutError | TimeoutError):
+                logger.warning(f"⏱️ Timeout or connection error detected with HttpFetcher for {url}, skipping other fetchers")
+                return self.create_response(
+                    content_type="error",
+                    article_metadata=article_metadata,
+                    errors=[f"Timeout or connection error with HttpFetcher: {str(e)}"]
+                )
         
         # 2. Next, try with curl_cffi
         curl_response = None
@@ -120,12 +170,23 @@ class FallbackFetcher(BaseFetcher):
             curl_response = await self.curl_fetcher.fetch(article_metadata)
             if self._is_valid_response(curl_response):
                 logger.info(f"✅ Successfully fetched {url} with CurlFetcher")
+                # Update cache if callback provided
+                if self.cache_update_callback and domain:
+                    self.cache_update_callback(domain, "CurlFetcher")
                 return curl_response
             else:
                 logger.warning(f"CurlFetcher failed to return valid content for {url}")
 
         except Exception as e:
             logger.error(f"Error with CurlFetcher: {str(e)}")
+            # If it's a timeout or connection error, return immediately with an error response
+            if is_timeout_or_connection_error(e) or isinstance(e, asyncio.TimeoutError | TimeoutError):
+                logger.warning(f"⏱️ Timeout or connection error detected with CurlFetcher for {url}, skipping other fetchers")
+                return self.create_response(
+                    content_type="error",
+                    article_metadata=article_metadata,
+                    errors=[f"Timeout or connection error with CurlFetcher: {str(e)}"]
+                )
         
         # 3. As a last resort, use Playwright
         playwright_response = None
@@ -135,11 +196,22 @@ class FallbackFetcher(BaseFetcher):
             playwright_response = await self.playwright_fetcher.fetch(article_metadata)
             if self._is_valid_response(playwright_response):
                 logger.info(f"✅ Successfully fetched {url} with PlaywrightFetcher")
+                # Update cache if callback provided
+                if self.cache_update_callback and domain:
+                    self.cache_update_callback(domain, "PlaywrightFetcher")
                 return playwright_response
             else:
                 logger.warning(f"PlaywrightFetcher failed to return valid content for {url}")
         except Exception as e:
             logger.error(f"Error with PlaywrightFetcher: {str(e)}")
+            # If it's a timeout or connection error, return immediately with an error response
+            if is_timeout_or_connection_error(e) or isinstance(e, asyncio.TimeoutError | TimeoutError):
+                logger.warning(f"⏱️ Timeout or connection error detected with PlaywrightFetcher for {url}, skipping other fetchers")
+                return self.create_response(
+                    content_type="error",
+                    article_metadata=article_metadata,
+                    errors=[f"Timeout or connection error with PlaywrightFetcher: {str(e)}"]
+                )
         
         # If we get here, all fetchers failed - log what we tried
         logger.error(f"⛔ All fetchers failed for {url}. Tried: {', '.join(tried_fetchers)}")
@@ -189,4 +261,4 @@ class FallbackFetcher(BaseFetcher):
         if response and response.content_type and "pdf" in response.content_type.lower():
             return True
         # For non-PDFs, check text length
-        return response and response.text and len(response.text) > 10_000
+        return response and response.text and len(response.text) > 20_000

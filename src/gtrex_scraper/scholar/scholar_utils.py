@@ -8,15 +8,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from gtrex_scraper.utils.logging_setup import setup_logger
-from gtrex_scraper.utils.utils import extract_doi, extract_domain
+from titlecase import titlecase
+
+from gtrex_scraper.utils import extract_doi, extract_domain, setup_logger
 
 if TYPE_CHECKING:
-    from .scholar_models import ResultCollection
+    from .scholar_models import (
+        ResultCollection,
+        ScholarPageResponse,
+        ScholarResult,
+    )
 
 import re
 
-import pandas as pd
 from bs4 import BeautifulSoup, SoupStrainer
 
 # Regular expression patterns
@@ -56,178 +60,124 @@ class ResultParser:
         self.STRAINER = SoupStrainer("div", id='gs_res_ccl')
         self.logger = setup_logger(__name__)
     
-    def parse_responses(self, responses: list, query) -> ResultCollection:
+    def parse_responses(self, responses: list[ScholarPageResponse]) -> ResultCollection:
         """Parse multiple responses into a collection of results."""
-        # Import here to avoid circular imports
         from .scholar_models import ResultCollection
         
-        # Parse each response into raw results
-        all_raw_results = []
+        all_results = []
+        
         for response in responses:
             soup = BeautifulSoup(response.html, parse_only=self.STRAINER, features="lxml")
-            raw_results = self.parse_result_page(soup)
-            for result in raw_results:
-                result['page_number'] = response.page_number
-                result['source_url'] = response.url
-            all_raw_results.extend(raw_results)
+            page_results = self.parse_result_page(soup)
             
-        # Clean and transform raw results
-        scholar_results = self.clean_results(all_raw_results)
-        
-        # Create result collection
+            for result in page_results:
+                result.page_number = response.page_number
+                result.query = response.query.query
+                result.directory = str(response.query.output_dir)
+            
+            all_results.extend(page_results)
+            
         collection = ResultCollection(
-            results=scholar_results,
-            query=query,
-            total_results=len(scholar_results)
+            results=all_results,
+            query=responses[0].query,
+            total_results=len(all_results)
         )
         
         return collection
-    
-    def parse_result_page(self, soup: BeautifulSoup) -> list[dict]:
-        """Parse a page of search results."""
+
+    def parse_result_page(self, soup: BeautifulSoup) -> list[ScholarResult]:
+        """Parse a page of search results into ScholarResult objects directly."""
         parsed_data = []
         for result in soup.find_all("div", class_="gs_r gs_or gs_scl"):
-            entry = self.parse_single_entry(result)
-            parsed_data.append(entry)
+            scholar_result = self.parse_single_entry(result)
+            parsed_data.append(scholar_result)
         return parsed_data
     
-    def parse_single_entry(self, result) -> dict:
-        """Parse a single search result entry."""
-        entry = {}
-        entry['id'] = result['data-cid']
-        
-        # Parse title and link
+    def parse_single_entry(self, result) -> ScholarResult:
+        """Parse a single search result entry directly into a ScholarResult."""
+        from .scholar_models import ScholarResult
+
+        id_ = result['data-cid']
+
         title_tag = result.find("h3", class_="gs_rt")
+        title = ''
+        url = None
         if title_tag:
             if not title_tag.a:
-                entry["title"] = title_tag.text.replace("[CITATION][C]",'').strip()  # for non-hyperlinked results
-                match = self.ARTICLE_CITATION_ID_PAT.search(str(result))
-                if match:
-                    entry['article_citation_id'] = match.group(1)
-                else:
-                    entry['article_citation_id'] = None
+                title = title_tag.text.replace("[CITATION][C]", '').strip()
             else:
-                entry["title"] = title_tag.a.text.strip()
-                entry["link"] = title_tag.a["href"]
-                if 'data-clk' in title_tag.a.attrs:
-                    match = self.ARTICLE_CITATION_ID_DATA_CLK_PAT.search(title_tag.a['data-clk'])
-                    if match:
-                        entry['article_citation_id'] = match.group(1)
+                title = title_tag.a.text.strip()
+                url = title_tag.a["href"]
+        if title:
+            title = titlecase(title)
+        authors_source = None
+        description = None
+        cited_by_count = None
+        cited_by_url = None
+        pdf_url = None
+        cached_url = None
+        domain = None
+        doi = None
+        alternative_url = None
 
-        # Parse author and source
         author_source_tag = result.find("div", class_="gs_a")
         if author_source_tag:
-            entry["authors_source"] = author_source_tag.text
-            if author_url := author_source_tag.find("a", href=True):
-                match = self.AUTHOR_CITATION_ID_PAT.search(author_url['href'])
-                if match:
-                    entry['author_citation_id'] = match.group(1)
-                else:
-                    entry['author_citation_id'] = None
-            else:
-                entry['author_citation_id'] = None
+            authors_source = author_source_tag.text
 
-        # Parse description
         description_tag = result.find("div", class_="gs_rs")
         if description_tag:
-            entry["description"] = description_tag.text
+            description = description_tag.text
 
-        # Parse cited by link
         cited_by_tag = result.find("a", href=lambda x: x and "cites=" in x)
         if cited_by_tag:
-            entry["cited_by"] = cited_by_tag.text
-            entry["cited_by_url"] = "https://scholar.google.com" + cited_by_tag["href"]
+            try:
+                cited_by_count = int(cited_by_tag.text.replace('Cited by ', ''))
+            except (ValueError, AttributeError):
+                cited_by_count = None
+            cited_by_url = "https://scholar.google.com" + cited_by_tag["href"]
 
-        # Parse other links
         other_links = result.find_all("a", href=True)
         other_links_dict = {
-            link.text: link["href"] 
-            for link in other_links 
+            link.text: link["href"]
+            for link in other_links
             if link.text not in ("Save", "Cite")
         }
-        entry["other_links"] = other_links_dict
-        
-        return entry
-    
-    def clean_results(self, raw_results: list[dict]) -> list:
-        """Clean and transform raw results into ScholarResult objects."""
-        # Import here to avoid circular imports
-        from .scholar_models import ScholarResult
-        
-        # Handle empty results
-        if not raw_results:
-            return []
-        
-        # Convert to DataFrame for easier processing
-        df = pd.DataFrame(raw_results)
-        
-        # Handle duplicate entries, using ID as a unique identifier
-        if 'id' in df.columns:
-            mask = df['id'].isna()
-            df = pd.concat([df[mask], df[~mask].drop_duplicates(subset=['id', 'title'])]).reset_index(drop=True)
-        
-        # Extract additional fields
-        processed_results = []
-        for _, row in df.iterrows():
-            data = row.to_dict()
-            
-            # Process URL
-            if 'link' in data:
-                data['url'] = data.pop('link')
-                # Clean URL
-                if isinstance(data['url'], str):
-                    data['url'] = re.sub(r'([&?])pq-origsite=gscholar&?', r'\1', data['url']).rstrip('?&')
-                    data['doi'] = extract_doi(data['url'])
-                    if data['doi']:
-                        data['doi'] = f"https://doi.org/{data['doi']}"
-                    data['domain'] = extract_domain(data['url'])
-            
-            # Process cited by count
-            if 'cited_by' in data and isinstance(data['cited_by'], str):
-                try:
-                    data['cited_by_count'] = int(data['cited_by'].replace('Cited by ', ''))
-                except (ValueError, AttributeError):
-                    data['cited_by_count'] = None
-                
-            # Process PDF and cached links
-            if 'other_links' in data and isinstance(data['other_links'], dict):
-                # Extract PDF URL
-                for key, value in data['other_links'].items():
-                    if (isinstance(key, str) and '[PDF]' in key) or \
-                       (isinstance(value, str) and 'viewcontent' in value.lower()):
-                        data['pdf_url'] = value
-                        break
-                
-                # Extract cached URL
-                cached = data['other_links'].get("Cached") or data['other_links'].get("View as HTML")
-                if cached:
-                    data['cached_url'] = cached
-                
-                # Extract alternative version URL
-                for key, value in data['other_links'].items():
-                    if isinstance(key, str) and (match := re.search(r'All (\d+) versions', key, re.IGNORECASE)):
-                        num = int(match.group(1))
-                        new_num = num if num != 20 else 21
-                        data['alternative_url'] = f"https://scholar.google.com{re.sub(r'num=\d+', f'num={new_num}', value)}"
-                        break
-                
-                # Remove other_links after extraction
-                data.pop('other_links', None)
-            
-            # Format title with title case
-            if 'title' in data and data['title']:
-                try:
-                    from titlecase import titlecase
-                    data['title'] = titlecase(data['title'])
-                except ImportError:
-                    # If titlecase package is not available, just use the title as is
-                    pass
-            
-            # Create ScholarResult object
-            try:
-                result = ScholarResult.from_dict(data)
-                processed_results.append(result)
-            except Exception as e:
-                self.logger.error(f"Error creating ScholarResult: {e}")
-                
-        return processed_results
+
+        if url:
+            url = re.sub(r'([&?])pq-origsite=gscholar&?', r'\1', url).rstrip('?&')
+            doi_candidate = extract_doi(url)
+            if doi_candidate:
+                doi = f"https://doi.org/{doi_candidate}"
+            domain = extract_domain(url)
+
+        if isinstance(other_links_dict, dict):
+            for key, value in other_links_dict.items():
+                if '[PDF]' in key or (isinstance(value, str) and 'viewcontent' in value.lower()):
+                    pdf_url = value
+                    break
+
+            cached = other_links_dict.get("Cached") or other_links_dict.get("View as HTML")
+            if cached:
+                cached_url = f"https://scholar.googleusercontent.com/scholar?q=cache:{id_}:scholar.google.com"
+
+            for key, value in other_links_dict.items():
+                if match := re.search(r'All (\d+) versions', key, re.IGNORECASE):
+                    num = int(match.group(1))
+                    new_num = num if num != 20 else 21
+                    alternative_url = f"https://scholar.google.com{re.sub(r'num=\d+', f'num={new_num}', value)}"
+                    break
+
+        return ScholarResult(
+            id=id_,
+            title=title,
+            url=url,
+            authors_source=authors_source,
+            description=description,
+            cited_by_count=cited_by_count,
+            cited_by_url=cited_by_url,
+            pdf_url=pdf_url,
+            cached_url=cached_url,
+            domain=domain,
+            doi=doi,
+            alternative_url=alternative_url
+        )

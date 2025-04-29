@@ -80,7 +80,7 @@ class DeGruyterExtractor(BaseExtractor):
                 extracted_metadata["abstractNote"] = about_book_heading.parent.get_text(strip=True)
             
             if keyword_div:= soup.find("div",class_='keywords'):
-                extracted_metadata['tags'] = [keyword.string for keyword in keyword_div.find_all("a")]
+                extracted_metadata['tags'] = [keyword.get_text(strip=True) for keyword in keyword_div.find_all("a")]
                 
             if abstract_div := soup.find("div",class_='abstract'):
                 extracted_metadata['abstractNote'] =abstract_div.get_text(strip=True)

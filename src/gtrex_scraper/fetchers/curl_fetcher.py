@@ -7,27 +7,22 @@ is desired. This is useful for bypassing certain site restrictions or
 handling advanced session patterns.
 """
 
-import asyncio
 
-from curl_cffi import requests as curl_requests
+from curl_cffi.requests import AsyncSession
 
 from ..models import FetcherResponse
-from ..utils import setup_logger
+from ..utils import setup_logger, user_agent
 from .base_fetcher import BaseFetcher
 
 logger = setup_logger(name=__name__)
 
-class CurlFetcher(BaseFetcher):
-    HEADERS = {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/103.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        "sec-ch-ua": '" Not A;Brand";v="99", "Chromium";v="103", "Google Chrome";v="103"',
-        "sec-ch-ua-platform": '"macOS"',
-        "Upgrade-Insecure-Requests": "1",
-        "Connection": "keep-alive",
-        "Cache-Control": "max-age=0",
-    }
+class CurlFetcher(BaseFetcher):    
+    def __init__(self, use_proxy=None):
+        """Initialize the curl fetcher with an async session."""
+        super().__init__(use_proxy=use_proxy)
+        self.session = None
+        self.user_agent = user_agent
+    
     
     def can_fetch(self, article_info) -> bool:
         """
@@ -53,7 +48,6 @@ class CurlFetcher(BaseFetcher):
             "jstor.org",
             "wiley.com",
             "onlinelibrary.wiley.com",
-            "sage.com",
             "sagepub.com",
             "oxfordjournals.org",
             "academic.oup.com",
@@ -70,6 +64,14 @@ class CurlFetcher(BaseFetcher):
                 
         return False
 
+    async def _get_session(self, impersonate=None):
+        """Get or create the AsyncSession."""
+        if self.session is None:
+            self.session = AsyncSession(
+                impersonate=impersonate
+            )
+        return self.session
+
     async def fetch(self, article_metadata: dict) -> FetcherResponse:
         # Extract URL from metadata
         url = article_metadata.get("url", "")
@@ -82,23 +84,26 @@ class CurlFetcher(BaseFetcher):
         
         try:
             headers = self.get_headers_for_url(url)
+            use_proxy = self.should_use_proxy(url, article_metadata)
+
             
-            # We need to run curl requests in a thread pool to avoid blocking
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                lambda: curl_requests.get(
-                    url,
-                    headers=headers,
-                    allow_redirects=True,
-                    impersonate="firefox133" if headers else None,
-                    timeout=30
-                )
+            # Get or create the session with appropriate impersonation
+            session = await self._get_session(
+                impersonate="firefox133" if headers else None
+            )
+            
+            # Use the async session directly
+            response = await session.get(
+                url,
+                headers=headers,
+                proxies=self.proxy['http'] if use_proxy else None,
+                allow_redirects=True,
+                timeout=30
             )
             
             if response.status_code == 200:
                 content = response.content
-                if content and len(content) > 10_000:  # Basic check for meaningful content
+                if content and len(content) > 20_000:  # Basic check for meaningful content
                     logger.info(f"CurlFetcher successfully fetched {url} ({len(content)} bytes)")
                     
                     fetcher_response = self.create_response(
@@ -136,3 +141,9 @@ class CurlFetcher(BaseFetcher):
                 article_metadata=article_metadata,
                 errors=[str(e)]
             )
+    
+    async def close(self):
+        """Close the session if it exists."""
+        if self.session:
+            await self.session.close()
+            self.session = None

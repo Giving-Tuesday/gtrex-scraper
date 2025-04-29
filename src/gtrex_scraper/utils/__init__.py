@@ -13,6 +13,8 @@ Key Components:
 """
 from pathlib import Path
 
+from fake_useragent import UserAgent
+
 from .logging_setup import SearchTermFilter, configure_third_party_loggers, setup_logger
 from .utils import (
     classify_all_rows,
@@ -28,12 +30,14 @@ from .utils import (
     normalize,
 )
 
+user_agent = UserAgent()
 PROJECT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 DOCUMENTS_DIR = PROJECT_DIR / "documents"
 DOCUMENTS_DIR.mkdir(parents=True, exist_ok=True)
 load_dotenv()
 
 __all__ = [
+    "user_agent",
     "extract_doi",
     "extract_domain",
     "extract_values_ai",

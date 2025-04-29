@@ -6,13 +6,21 @@ A fetcher is responsible for retrieving content from a URL (e.g., HTML, PDF, etc
 """
 
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import aiofiles
+from sanitize_filename import sanitize
 
 from ..models import FetcherResponse
-from ..utils import DOCUMENTS_DIR, setup_logger
+from ..utils import (
+    DOCUMENTS_DIR,
+    get_oxylabs_proxy,
+    has_value,
+    setup_logger,
+    user_agent,
+)
 
 logger = setup_logger(__name__)
 
@@ -22,8 +30,9 @@ class BaseFetcher(ABC):
       1. can_fetch(article_info) -> bool
       2. fetch(url) -> str or dict
     """
-    
-    # Domains that should not receive headers
+    USE_PROXY = True
+    PROXY_DOMAINS = set()
+    NO_PROXY_DOMAINS = set()
     NO_HEADERS_DOMAINS = {
         "search.ebscohost.com",
     }
@@ -33,7 +42,56 @@ class BaseFetcher(ABC):
             "referer": "https://scholar.google.com/"
         }
     }
+    USER_AGENT = user_agent
+    def __init__(self, use_proxy: bool = None):
+        """
+        Initialize the base fetcher.
+        
+        Args:
+            use_proxy: Override the class-level USE_PROXY setting
+        """
+        # Allow instance-level override of proxy setting
+        self.use_proxy = use_proxy if use_proxy is not None else self.USE_PROXY
+        self._proxy = None
 
+    @property
+    def proxy(self):
+        """Get the proxy and configuration, fetching it only once."""
+        if self.use_proxy and self._proxy is None:
+            self._proxy = get_oxylabs_proxy()
+        return self._proxy if self.use_proxy else None
+
+    def should_use_proxy(self, url, article_metadata=None):
+        """
+        Determine if proxy should be used for the given URL.
+        
+        Args:
+            url: The URL to check
+            article_metadata: Optional article metadata that might contain pdf_url
+                
+        Returns:
+            bool: True if proxy should be used, False otherwise
+        """
+        if not self.use_proxy:
+            return False
+        
+        # Check for PDF-related conditions to skip proxy
+        if article_metadata and has_value(article_metadata.get('pdf_url')) and url == article_metadata.get('pdf_url'):
+            return False
+            
+        url_lower = url.lower()
+        if 'pdf' in url_lower or 'viewcontent.cgi' in url_lower:
+            return False
+                
+        domain = urlparse(url).netloc.lower()
+        
+        # Check specific domain rules
+        if domain in self.NO_PROXY_DOMAINS:
+            return False
+        if self.PROXY_DOMAINS and domain not in self.PROXY_DOMAINS:
+            return False
+                
+        return True
     def should_use_headers(self, url):
         """
         Determine if headers should be used for the given URL.
@@ -67,6 +125,7 @@ class BaseFetcher(ABC):
         if hasattr(self, 'HEADERS'):
             headers = dict(self.HEADERS)
         
+        headers.update({"User-Agent": self.USER_AGENT.random})
         # Check if this domain needs special headers
         domain = urlparse(url).netloc.lower()
         for special_domain, special_headers in self.SPECIAL_HEADERS_DOMAINS.items():
@@ -92,9 +151,27 @@ class BaseFetcher(ABC):
                     id = url.split('/')[-1].replace('.', '_')
                 
                 filename = f"{id}.pdf"
-                filepath = DOCUMENTS_DIR / filename
                 
-
+                # Get query from article metadata
+                query = fetcher_response.article_metadata.get('query')
+                
+                if query:
+                    # Determine the output directory
+                    # First look for an explicit directory in metadata
+                    if 'directory' in fetcher_response.article_metadata:
+                        directory = Path(fetcher_response.article_metadata['directory'])
+                    # If not found, construct from query
+                    else:
+                        sanitized_query = sanitize(query.replace(' ', '_'))
+                        directory = DOCUMENTS_DIR / sanitized_query
+                    
+                    # Create the path and ensure directory exists
+                    filepath = directory / filename
+                    filepath.parent.mkdir(parents=True, exist_ok=True)
+                else:
+                    # Use default path
+                    filepath = DOCUMENTS_DIR / filename
+                
                 async with aiofiles.open(filepath, 'wb') as f:
                     await f.write(fetcher_response.content)
 
@@ -105,7 +182,7 @@ class BaseFetcher(ABC):
                 logger.error(f"Error saving PDF from {url}: {e}")
         
         return fetcher_response
-    
+
     
     @abstractmethod
     def can_fetch(self, article_info) -> bool:

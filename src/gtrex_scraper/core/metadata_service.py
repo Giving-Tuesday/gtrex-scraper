@@ -7,6 +7,7 @@ without needing direct knowledge of how fetchers, extractors, or enrichers work.
 """
 
 import time
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -16,20 +17,18 @@ from gtrex_scraper.utils import DOCUMENTS_DIR
 
 
 class MetadataService:
-    def __init__(self, query: str, max_concurrency: int = 20):
+    def __init__(self, max_concurrency: int = 20, use_proxy: bool = True):
         """
         Initialize the MetadataService with the factories and pipelines needed
         for processing.
         Args:
-            query: The query made on Google Scholar.
             max_concurrency: Maximum number of concurrent fetchers/extractors/enrichers
                 to run at the same time. Default is 20.
+            use_proxy: Whether to use a proxy for fetching. Default is True.
         """
-        self.fetcher_pipeline = FetcherPipeline(max_concurrency)
+        self.fetcher_pipeline = FetcherPipeline(max_concurrency, use_proxy)
         self.extraction_pipeline = ExtractionPipeline(max_concurrency)
         self.enrichment_pipeline = EnrichmentPipeline()
-        self.export_dir = DOCUMENTS_DIR / query
-        self.export_dir.mkdir(parents=True, exist_ok=True)
 
     async def run(self, article_infos: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
@@ -42,6 +41,7 @@ class MetadataService:
         Returns:
             List of dictionaries containing enriched metadata for each article.
         """
+        export_dir = Path(article_infos[0].get("directory", ""))
         # Phase 1: Fetch all content
         fetcher_responses = await self.fetcher_pipeline.run(article_infos)
         
@@ -53,7 +53,7 @@ class MetadataService:
 
         # Return just the metadata (without priorities)
         self.final_metadata = pd.DataFrame([response.metadata for response in enricher_responses])
-        self.final_metadata.to_csv(self.export_dir / f"metadata_{int(time.time())}.csv", index=False)
-        print(f"Metadata saved to {self.export_dir / f'metadata_{int(time.time())}.csv'}")
+        self.final_metadata.to_csv(export_dir / f"metadata_{int(time.time())}.csv", index=False)
+        print(f"Metadata saved to {(export_dir / f'metadata_{int(time.time())}.csv').relative_to(DOCUMENTS_DIR)}")
 
         self.responses = [response for response in enricher_responses]

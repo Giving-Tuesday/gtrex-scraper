@@ -12,11 +12,13 @@ from .resolved_fetcher import ResolvedFetcher
 
 
 class FetcherFactory:
-    def __init__(self):
+    def __init__(self, use_proxy=None):
         """
         Initialize the fetcher factory.
+        Args:
+            use_proxy: Whether to use a proxy for fetching
         """
-        pass
+        self.use_proxy = use_proxy
 
     def create_fetcher(self, article_info) -> BaseFetcher:
         """
@@ -29,9 +31,9 @@ class FetcherFactory:
             An instance of ResolvedFetcher wrapping a FallbackFetcher.
         """
         # Create the base fallback fetcher
-        base_fetcher = FallbackFetcher()
+        base_fetcher = FallbackFetcher(use_proxy=self.use_proxy)
         
         # Wrap it in a ResolvedFetcher to add URL resolution
-        resolved_fetcher = ResolvedFetcher(base_fetcher)
+        resolved_fetcher = ResolvedFetcher(base_fetcher, use_proxy=self.use_proxy)
         
         return resolved_fetcher

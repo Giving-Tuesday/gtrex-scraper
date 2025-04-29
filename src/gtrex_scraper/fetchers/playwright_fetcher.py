@@ -7,8 +7,7 @@ Useful for sites that require JavaScript rendering or have CAPTCHAs.
 
 import asyncio
 import atexit
-import os
-import tempfile
+import base64
 from urllib.parse import urlparse
 
 import pyautogui
@@ -17,7 +16,7 @@ from patchright.async_api import async_playwright, expect
 
 from gtrex_scraper.models import FetcherResponse
 
-from ..utils import setup_logger
+from ..utils import extract_domain, setup_logger
 from .base_fetcher import BaseFetcher
 
 logger = setup_logger(name=__name__)
@@ -52,17 +51,22 @@ class PlaywrightFetcher(BaseFetcher):
         "journals.sagepub.com": "div#abstracts",
         "sciencedirect.com": "div#mathjax-container",
         "heinonline.org": "#results > center > span.cite_title",
+        "jstor.org": "div#turnaway-mount-point"
     }
     DOMAINS_REQUIRING_MOUSE_MOVEMENT = ["researchgate.net", "sciencedirect.com"]
     
-    def __init__(self, headless=False):
+    def __init__(self, headless=False, minimal=False, use_proxy=None):
         """
         Initialize the shared browser fetcher.
         
         Args:
             headless: Whether to run the browser in headless mode (invisible)
+            minimal: Whether to use minimal mode (only load document and script resources)
+            use_proxy: Whether to use a proxy for requests
         """
+        super().__init__(use_proxy=use_proxy)
         self.headless = headless
+        self.minimal = minimal
     
     def can_fetch(self, article_info) -> bool:
         """
@@ -194,6 +198,17 @@ class PlaywrightFetcher(BaseFetcher):
                     headers = response.headers
                     status = response.status
 
+                # Try to import FastPlaywrightFetcher to register this page
+                try:
+                    from .fast_playwright_fetcher import FastPlaywrightFetcher
+                    domain = extract_domain(page.url)
+                    if domain:
+                        # Register this page for fast fetching of other URLs from this domain
+                        await FastPlaywrightFetcher.register_domain_page(domain, page)
+                except ImportError:
+                    # This is fine, just means FastPlaywrightFetcher isn't available
+                    pass
+                
                 fetcher_response = self.create_response(
                     content_type=content_type,
                     content=content,
@@ -259,10 +274,15 @@ class PlaywrightFetcher(BaseFetcher):
                     
                     # Launch the browser
                     playwright = await async_playwright().start()
-                    _shared_browser = await playwright.chromium.launch(
-                        headless=self.headless,
-                        args=["--window-size=1200,800", "--window-position=-800,-1200", '--disable-features=site-per-process']
-                    )
+            
+                    browser_args = ["--window-size=1200,800", "--window-position=-800,-1200", '--disable-features=site-per-process']
+                    browser_options = {"headless": self.headless, "args": browser_args}
+                
+                    if self.use_proxy and self.proxy:
+                        browser_options["proxy"] = self.proxy["browser"]
+                        logger.info("Configured Playwright to use proxy")
+                        
+                    _shared_browser = await playwright.chromium.launch(**browser_options)
                     
                     # Create the context
                     if use_headers:
@@ -273,7 +293,13 @@ class PlaywrightFetcher(BaseFetcher):
                             user_agent="",  # Empty user agent
                             viewport={"width": 1200, "height": 800}
                         )
-                    
+                    if self.minimal:
+                        await _shared_context.route(
+                            "**/*",
+                            lambda route, request: (
+                                route.continue_() if request.resource_type in ("document", "script") else route.abort()
+                            ),
+                        )
                     logger.info("Shared browser initialized successfully")
                 except Exception as e:
                     logger.error(f"Error initializing shared browser: {e}")
@@ -343,7 +369,7 @@ class PlaywrightFetcher(BaseFetcher):
             # Now we're the only one trying to solve this domain's CAPTCHA
             logger.warning(f"⚠️ CAPTCHA detected on {domain}, attempting to solve")
             async with page.expect_navigation(wait_until='domcontentloaded'):
-                await asyncio.sleep(2)
+                # await asyncio.sleep(2)
                 captcha_solved = await self._click_checkbox_with_mouse(page)
                 await page.wait_for_selector('iframe[src*="turnstile"], iframe[src*="cloudflare"]', timeout=10000, state='detached')
                 # If CAPTCHA was solved, add domain to solved list and reload other tabs
@@ -437,12 +463,6 @@ class PlaywrightFetcher(BaseFetcher):
             checkbox = turnstile.locator("input[type='checkbox']")
             await expect(checkbox).to_be_editable(timeout=10000)
 
-            # checkbox = await turnstile.wait_for_selector(
-            #     "input[type='checkbox']", 
-            #     state="visible", 
-            #     timeout=15000
-            # )
-            
             # Get the position of the checkbox
             checkbox_box = await checkbox.bounding_box()
             
@@ -508,36 +528,23 @@ class PlaywrightFetcher(BaseFetcher):
 
     @staticmethod
     async def _download_pdf_content(page):
-        # Create a temporary file
-        fd, temp_path = tempfile.mkstemp(suffix='.pdf')
-        
         try:
             # Get the URL from the page
             url = page.url
             
-            # Use fetch API directly in the page context to avoid navigation
-            pdf_content = await page.evaluate("""
-                async (url) => {
-                    const response = await fetch(url);
-                    const buffer = await response.arrayBuffer();
-                    return Array.from(new Uint8Array(buffer));
-                }
+            b64 = await page.evaluate("""
+            async url => {
+            const res = await fetch(url, { credentials: 'include' });
+            const blob = await res.blob();
+            return await new Promise(resolve => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(reader.result.split(',')[1]);
+                reader.readAsDataURL(blob);
+            });
+            }
             """, url)
-            
-            # Convert array back to bytes
-            pdf_bytes = bytes(pdf_content)
-            
-            # Save to file
-            os.write(fd, pdf_bytes)
-            os.close(fd)
-            
+            pdf_bytes = base64.b64decode(b64)
             return pdf_bytes
         except Exception as e:
             logger.error(f"Error downloading PDF with Playwright: {e}")
             return None
-        finally:
-            if os.path.exists(temp_path):
-                try:
-                    os.unlink(temp_path)
-                except Exception as e:
-                    logger.error(f"Error removing temporary file: {e}")

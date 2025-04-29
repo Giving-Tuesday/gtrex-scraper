@@ -83,7 +83,7 @@ class OUPExtractor(BaseExtractor):
             # Extract keywords from the keyword group div
             keywords_div = soup.find("div", class_='kwd-group')
             if keywords_div and keywords_div.find_all("a"):
-                metadata_result["tags"] = [keyword.string for keyword in keywords_div.find_all("a") if keyword.string]
+                metadata_result["tags"] = [keyword.get_text(strip=True) for keyword in keywords_div.find_all("a") if keyword.string]
             
             return self.create_response(metadata=metadata_result)
         except Exception as e:

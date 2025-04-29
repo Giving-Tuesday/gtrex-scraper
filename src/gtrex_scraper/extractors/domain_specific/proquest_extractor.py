@@ -214,7 +214,7 @@ class ProQuestExtractor(BaseExtractor):
         if "dissertpub" in publication_info.get("class", []):
             segments = [
                 seg.strip().strip(".")
-                for seg in publication_info.string.split("\u2009")
+                for seg in publication_info.get_text().split("\u2009")
                 if seg.strip()
             ]
             if len(segments) > 0:

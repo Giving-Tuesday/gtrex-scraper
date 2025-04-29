@@ -4,7 +4,6 @@ scholar_service.py
 Main service class for the Google Scholar Fetcher module.
 """
 
-import time
 from pathlib import Path
 
 from gtrex_scraper.utils import (
@@ -38,110 +37,37 @@ class ScholarService:
         self.export_dir = Path(export_dir) if export_dir else PROJECT_DIR / "documents"
         self.results = {}
     
-    async def search(self, query: str, max_results: int = 1000) -> ResultCollection:
+    async def search(self, query: str, max_results: int = 1000, query_type: str = "search") -> ResultCollection:
         """
-        Search Google Scholar for papers matching the query and automatically export results.
+        Search Google Scholar for papers matching the query, citation cluster ID, or full URL.
         
         Args:
-            query: The search query string
+            query: Search term, cluster ID, or full Google Scholar URL
             max_results: Maximum number of results to fetch (default: 1000)
+            query_type: "search" or "cluster" — ignored if query is a URL
             
         Returns:
             ResultCollection containing the search results
         """
-        scholar_query = ScholarQuery(search_term=query, max_results=max_results)
-        self.logger.info(f"Searching for '{query}' with max_results={max_results}")
+        if not query:
+            print("Query cannot be empty. Please make sure to provide a valid query.")
+            return
+        # Detect if query is a URL
+        if query.startswith("http://") or query.startswith("https://"):
+            scholar_query = ScholarQuery.from_url(query)
+            self.logger.info(f"Parsed URL into query: {scholar_query.query} of type '{scholar_query.type}'")
+        else:
+            scholar_query = ScholarQuery(query=query, type=query_type, max_results=max_results)
         
+        self.logger.info(f"Searching for '{query}' with max_results={max_results} as type '{scholar_query.type}'")
+
         responses = await self.client.execute_query(scholar_query)
-        results = self.parser.parse_responses(responses, scholar_query)
-        
+        results = self.parser.parse_responses(responses)
+
         self.logger.info(f"Found {len(results.results)} results for '{query}'")
 
-        self.results[query] = results
-        
-        # Always export results
-        await self.export_results(results, query)
-    
-    async def get_citation_cluster(self, cluster_id: str, max_results: int = 100) -> ResultCollection:
-        """
-        Get papers citing a paper with the given cluster ID and automatically export results.
-        
-        Args:
-            cluster_id: The citation cluster ID
-            max_results: Maximum number of results to fetch (default: 100)
-            
-        Returns:
-            ResultCollection containing the citation results
-        """
-        scholar_query = ScholarQuery(cluster_id=cluster_id, max_results=max_results)
-        self.logger.info(f"Getting citation cluster '{cluster_id}' with max_results={max_results}")
-        
-        responses = await self.client.execute_query(scholar_query)
-        results = self.parser.parse_responses(responses, scholar_query)
-        
-        self.logger.info(f"Found {len(results.results)} papers citing cluster '{cluster_id}'")
-        
-        # Always export results
-        await self.export_results(results, f"cluster_{cluster_id}")
-        
-        return results
-    
-    async def get_from_url(self, url: str) -> ResultCollection:
-        """
-        Get results from a Google Scholar URL and automatically export results.
-        
-        Args:
-            url: The complete Google Scholar URL (either search or cluster)
-            
-        Returns:
-            ResultCollection containing the results
-        """
-        scholar_query = ScholarQuery.from_url(url)
-        self.logger.info(f"Fetching results from URL: {url}")
-        
-        responses = await self.client.execute_query(scholar_query)
-        results = self.parser.parse_responses(responses, scholar_query)
-        
-        self.logger.info(f"Found {len(results.results)} results from URL")
-        
-        # Generate a query name based on the URL
-        query_name = "url_query"
-        if scholar_query.is_search and scholar_query.search_term:
-            query_name = scholar_query.search_term
-        elif scholar_query.is_cluster and scholar_query.cluster_id:
-            query_name = f"cluster_{scholar_query.cluster_id}"
-            
-        # Always export results
-        await self.export_results(results, query_name)
-        
-        return results
-    
-    async def export_results(self, results: ResultCollection, query_name: str) -> str:
-        """
-        Export results to a CSV file in a query-specific directory.
-        
-        Args:
-            results: The ResultCollection to export
-            query_name: Name to use for the folder and filename
-            
-        Returns:
-            Path to the saved CSV file
-        """
-        # Create a sanitized query slug for the folder name
-        query_slug = query_name.replace(' ', '_').replace('/', '_').replace('\\', '_')
-        
-        # Generate timestamp for the filename
-        timestamp = int(time.time())
-        filename = f"{query_slug}_{timestamp}.csv"
-        
-        # Ensure directory exists
-        output_dir = self.export_dir / query_slug
-        output_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Save to CSV
-        csv_path = output_dir / filename
-        results.to_csv(str(csv_path))
-        
+        query_name = scholar_query.query
+        self.results[query_name] = results
+        csv_path = results.to_csv()
         self.logger.info(f"Exported results to {csv_path}")
         print(f"Exported results to {csv_path}")
-        return str(csv_path)

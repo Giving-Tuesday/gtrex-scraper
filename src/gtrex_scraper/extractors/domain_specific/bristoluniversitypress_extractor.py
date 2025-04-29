@@ -108,8 +108,8 @@ class BristolUniversityPressExtractor(BaseExtractor):
             if keyword_tags:
                 # Using a set comprehension to ensure unique keywords
                 keywords: set[str] = {
-                    kw.string for kw in keyword_tags 
-                    if kw.string and isinstance(kw.string, str)
+                    kw.get_text(strip=True) for kw in keyword_tags 
+                    if kw.get_text() and isinstance(kw.string, str)
                 }
                 extracted_metadata["tags"] = list(keywords)
             
