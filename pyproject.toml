@@ -32,6 +32,7 @@ dependencies = [
     "sanitize-filename (>=1.2.0,<2.0.0)",
     "tenacity (>=9.1.2,<10.0.0)",
     "fake-useragent (>=2.2.0,<3.0.0)",
+    "msgspec (>=0.19.0,<0.20.0)",
 ]
 
 

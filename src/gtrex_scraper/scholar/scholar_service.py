@@ -1,73 +1,130 @@
-"""
-scholar_service.py
+"""sscholar_service.py"""
 
-Main service class for the Google Scholar Fetcher module.
-"""
+from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
+from uuid import uuid4
 
-from gtrex_scraper.utils import (
-    PROJECT_DIR,
-    setup_logger,
+from gtrex_scraper.scholar.scholar_models import ScholarQuery
+from gtrex_scraper.utils import PROJECT_DIR, setup_logger
+
+from ..scholar.scholar_cache import QueryCache
+from ..scholar.scholar_utils import ResultParser
+from .scholar_client import (
+    ScholarClient,
+    ScholarFetchBlocked,
+    ScholarFetchError,
+    ScholarFetchTimeout,
 )
 
-from .scholar_client import ScholarClient
-from .scholar_models import ResultCollection, ScholarQuery
-from .scholar_utils import ResultParser
+if TYPE_CHECKING:
+
+    from .scholar_models import ResultCollection
+
+__all__ = ["ScholarService"]
 
 
 class ScholarService:
-    """Main service for Google Scholar interactions."""
-    
-    def __init__(self, use_proxy: bool = True, max_retries: int = 3, 
-                 concurrency: int = 10, export_dir: str | None = None, logger=None):
-        """
-        Initialize the Scholar service.
-        
-        Args:
-            use_proxy: Whether to use a proxy for requests
-            max_retries: Number of retries for failed requests
-            concurrency: Maximum number of concurrent requests
-            export_dir: Base directory for exports (default: PROJECT_DIR / "documents")
-            logger: Optional custom logger
-        """
-        self.logger = logger or setup_logger(__name__)
-        self.client = ScholarClient(use_proxy, max_retries, concurrency, self.logger)
+    """High -level façade that orchestrates fetch → parse → cache."""
+
+    DEFAULT_CONCURRENCY = 10
+    DEFAULT_MAX_RETRIES = 3
+
+    def __init__(
+        self,
+        *,
+        concurrency: int = DEFAULT_CONCURRENCY,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        use_proxy: bool = True,
+        cache_ttl_days: int = 30,
+        export_dir: Path | str | None = None,
+    ) -> None:
+        self.logger = setup_logger(name=__name__)
+        self.client = ScholarClient(concurrency=concurrency, max_retries=max_retries, use_proxy=use_proxy)
         self.parser = ResultParser()
+        self.cache = QueryCache(ttl_days=cache_ttl_days)
         self.export_dir = Path(export_dir) if export_dir else PROJECT_DIR / "documents"
-        self.results = {}
-    
-    async def search(self, query: str, max_results: int = 1000, query_type: str = "search") -> ResultCollection:
-        """
-        Search Google Scholar for papers matching the query, citation cluster ID, or full URL.
-        
+
+    # ---------------------------------------------------------------------
+    # Public API
+    # ---------------------------------------------------------------------
+
+    async def search(
+            self,
+            query: str,
+            type: str = "search",
+            max_results: int = 1000
+    ) -> ResultCollection:
+        """Run a *single* Scholar query end -to -end.
+        This is the main entry point for running a query.  It takes a
+        query string and optional parameters, and returns a
+        ResultCollection object containing the results.  The
+        `ScholarService` orchestrates the entire process: it handles
+        caching, fetching, parsing, and persistence of results.  It
+        **never** returns partial data: if the fetch is blocked or
+        times out, the corresponding exception bubbles up so the caller
+        can decide what to do.
         Args:
-            query: Search term, cluster ID, or full Google Scholar URL
-            max_results: Maximum number of results to fetch (default: 1000)
-            query_type: "search" or "cluster" — ignored if query is a URL
-            
-        Returns:
-            ResultCollection containing the search results
+                query: The search query string
+                type: Type of search, either "search" or "cluster"
+                max_results: Maximum number of results to fetch (default: 1000)
+                params: Additional query parameters (optional)
         """
-        if not query:
-            print("Query cannot be empty. Please make sure to provide a valid query.")
-            return
-        # Detect if query is a URL
-        if query.startswith("http://") or query.startswith("https://"):
-            scholar_query = ScholarQuery.from_url(query)
-            self.logger.info(f"Parsed URL into query: {scholar_query.query} of type '{scholar_query.type}'")
-        else:
-            scholar_query = ScholarQuery(query=query, type=query_type, max_results=max_results)
         
-        self.logger.info(f"Searching for '{query}' with max_results={max_results} as type '{scholar_query.type}'")
+        query = ScholarQuery(
+            query=query,
+            type=type,
+            max_results=max_results
+        )
 
-        responses = await self.client.execute_query(scholar_query)
-        results = self.parser.parse_responses(responses)
+        qid = str(uuid4())
+        log_extra = {"qid": qid, "q": query.query}
+        self.logger.info("Starting query", extra=log_extra)
 
-        self.logger.info(f"Found {len(results.results)} results for '{query}'")
+        # 1. Cache check ---------------------------------------------------
+        if (cached := self.cache.get(query)) is not None:
+            self.logger.info("Cache hit  -returning stored results", extra=log_extra)
+            return cached
 
-        query_name = scholar_query.query
-        self.results[query_name] = results
-        csv_path = results.to_csv()
-        self.logger.info(f"Exported results to {csv_path}")
-        print(f"Exported results to {csv_path}")
+        # 2. Fetch ---------------------------------------------------------
+        try:
+
+            from tqdm.auto import tqdm
+    
+            page_urls = query.page_urls()
+            total_pages = len(page_urls)
+        
+            pbar = tqdm(total=total_pages, desc="Fetching Scholar results", unit="page")
+            def update_progress(n):
+                pbar.update(n)
+    
+            raw_pages = await self.client.execute_query(query, progress_callback=update_progress)
+            
+            # Close progress bar
+            pbar.close()
+
+        except ScholarFetchBlocked as e:
+            self.logger.error("Blocked by Google", extra=log_extra)
+            raise e
+        except ScholarFetchTimeout as e:
+            self.logger.error("Network timeout", extra=log_extra)
+            raise e
+        except ScholarFetchError as e:
+            self.logger.exception("Unexpected fetch error", extra=log_extra)
+            raise e
+
+        # 3. Parse ---------------------------------------------------------
+        results = self.parser.parse_responses(raw_pages)
+
+        # 4. Cache & persist ----------------------------------------------
+        self.cache.set(query, results)
+
+        # Optional CSV export (same path logic as your legacy code)
+        # Path: <export_dir>/<sanitized_query>/<timestamp>.csv
+        path = self.export_dir / query.filepath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        results.to_dataframe().to_csv(path, index=False)
+        self.logger.info(f"Saved CSV → {path}", extra=log_extra)
+
+        return results

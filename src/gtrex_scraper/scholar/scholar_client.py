@@ -1,163 +1,141 @@
-"""
-scholar_client.py
+"""scholar_client.py"""
 
-Contains the HTTP client for the Google Scholar Fetcher module.
-"""
+from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 import httpx
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fixed
-from tqdm import tqdm
-
-from gtrex_scraper.utils import (
-    get_oxylabs_proxy,
-    setup_logger,
+from fake_useragent import UserAgent
+from tenacity import (
+    RetryError,
+    retry,
+    stop_after_attempt,
+    wait_fixed,
 )
 
-from .scholar_models import ScholarPageResponse, ScholarQuery
-from .scholar_utils import extract_total_results
+from gtrex_scraper.utils import setup_logger
+from gtrex_scraper.utils.utils import get_oxylabs_proxy
 
+from .scholar_models import ScholarPageResponse
+
+if TYPE_CHECKING:
+    from .scholar_models import ScholarQuery
+
+
+# ---------------------------------------------------------------------------
+# Custom exceptions
+# ---------------------------------------------------------------------------
+
+class ScholarFetchError(Exception):
+    """Base class for fetch‑layer failures."""
+
+
+class ScholarFetchTimeout(ScholarFetchError):
+    """Raised when a request times out."""
+
+
+class ScholarFetchBlocked(ScholarFetchError):
+    """Raised when Google Scholar serves a CAPTCHA or unusual‑traffic page."""
+
+
+# ---------------------------------------------------------------------------
+# Client implementation
+# ---------------------------------------------------------------------------
 
 class ScholarClient:
-    """Client for fetching data from Google Scholar."""
-    
-    HEADERS = {
-        'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
-    }
-    
-    def __init__(self, use_proxy: bool = True, max_retries: int = 3, 
-                 concurrency: int = 10, logger=None):
-        """Initialize the client."""
+    """Concurrent, retry‑aware fetcher for Google Scholar result pages."""
+
+    CAPTCHA_MARKERS: tuple[str, ...] = (
+        "unusual traffic",
+        "recaptcha",
+        "Our systems have detected",
+        "gs_captcha_c",  # NEW: explicit CAPTCHA div marker
+    )
+
+    # Initialise a global UA generator once – avoids hitting the remote
+    # database on every call and is thread‑safe according to the lib's docs.
+    _ua = UserAgent()
+
+    def __init__(
+        self,
+        *,
+        use_proxy: bool = True,
+        concurrency: int = 10,
+        timeout: float = 15.0,
+        max_retries: int = 3,
+    ) -> None:
         self.use_proxy = use_proxy
-        self.max_retries = max_retries
         self.concurrency = concurrency
-        self.logger = logger or setup_logger(__name__)
-        self.proxies = get_oxylabs_proxy().get("http") if use_proxy else None
-        
-        if use_proxy and not self.proxies:
-            self.logger.warning("Proxy requested but OXYLABS credentials not found. Proceeding without proxy.")
-    
-    async def execute_query(self, query: ScholarQuery) -> list[ScholarPageResponse]:
-        """Execute a Scholar query with pagination and retries."""
-        total_results = 0
-        if query.is_search:
-            total_results = await self._get_total_results(query.query)
-            self.logger.info(f"Found {total_results} results for search term '{query.query}'")
+        self.timeout = timeout
+        self.max_retries = max_retries
 
-        param_sets = query.generate_pagination_params(total_results=total_results)
-        
-        if not param_sets:
-            self.logger.info(f"No results found for query: {query.query}")
-            return []
-            
-        return await self._execute_requests(param_sets, query=query)
+        self.logger = setup_logger(__name__)
+        self._sem = asyncio.Semaphore(concurrency)
+        if self.use_proxy:
+            self.proxy = get_oxylabs_proxy()['http']['http']
+        else:
+            self.proxy = None
 
-    
-    async def _get_total_results(self, search_term: str) -> int:
-        """Get the total number of results for a search query."""
-        params = {
-            'hl': 'en',
-            'as_sdt': '0,5',
-            'num': '1',  # Only need first result to get total count
-            'q': search_term,
-            'start': '1000'  # most accurate number is on the last page
-        }
-        
-        url = 'https://scholar.google.com/scholar'
-        
-        async with httpx.AsyncClient(
-            headers={**self.HEADERS, **{'Connection': 'close'}},
-            proxy=self.proxies['http'] if self.proxies else None,
-            follow_redirects=True
-        ) as client:
-            try:
-                resp = await client.get(url, params=params)
-                if resp.is_success:
-                    total = extract_total_results(resp.text)
-                    
-                    # If no results found on last page, try first page
-                    if total == 0:
-                        self.logger.info("No results on last page, trying first page...")
-                        params['start'] = '0'
-                        resp = await client.get(url, params=params)
-                        if resp.is_success:
-                            total = extract_total_results(resp.text)
-                    
-                    return total
-            except Exception as e:
-                self.logger.error(f"Error getting total results for '{search_term}': {e}")
-                
-        return 0
-    
-    async def _execute_requests(self, param_sets: list[tuple[dict[str, str], int]], query: ScholarQuery) -> list[ScholarPageResponse]:
-        """Execute multiple requests with retry logic."""
-        headers = dict(self.HEADERS)
-        headers['Connection'] = 'close'
-        url = 'https://scholar.google.com/scholar'
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
 
-        async with httpx.AsyncClient(
-            headers=headers,
-            proxy=self.proxies['http'] if self.proxies else None,
-            follow_redirects=True,
-            timeout=30.0
-        ) as client:
-            self.logger.info(f"Executing batch of {len(param_sets)} requests with concurrency {self.concurrency}")
-            all_responses, _ = await self._execute_batch(
-                client, url, param_sets, query, self.concurrency
+    async def execute_query(self, query: ScholarQuery,  progress_callback=None) -> list[ScholarPageResponse]:
+        page_urls = query.page_urls()
+
+        async def fetch(page_num: int, url: str) -> ScholarPageResponse:
+            html = await self._fetch_with_sem(url)
+            if progress_callback:
+                progress_callback(1)
+            return ScholarPageResponse(
+                html=html,
+                url=url,
+                page_number=page_num,
+                query=query,
             )
 
-        all_responses.sort(key=lambda x: x.page_number)
-        return all_responses
+        tasks = [asyncio.create_task(fetch(i, u)) for i, u in enumerate(page_urls)]
+        return await asyncio.gather(*tasks)
 
-    async def _execute_batch(self, client, url, param_sets, query: ScholarQuery, concurrency):
-        """Execute a batch of requests with a concurrency limit."""
-        responses = []
-        failed = []
-        semaphore = asyncio.Semaphore(concurrency)
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    async def _fetch_with_sem(self, url: str) -> str:
+        async with self._sem:
+            return await self._fetch_page(url)
+
+    async def _fetch_page(self, url: str) -> str:
 
         @retry(
             stop=stop_after_attempt(self.max_retries),
-            wait=wait_fixed(2),  # 2 second wait between retries; you can adjust
-            retry=retry_if_exception_type(Exception)
+            wait=wait_fixed(1),
+            reraise=True,
         )
-        async def fetch_with_semaphore(params, page_num):
-            async with semaphore:
-                try:
-                    resp = await client.get(url, params=params)
-
-                    if not resp.is_success or 'div id="gs_captcha_c">' in resp.text:
-                        error_msg = "CAPTCHA detected" if 'div id="gs_captcha_c">' in resp.text else f"HTTP {resp.status_code}"
-                        raise Exception(f"Fetch failed ({error_msg}) for page {page_num+1}")
-
-                    return ScholarPageResponse(
-                        html=resp.text,
-                        url=str(resp.url),
-                        page_number=page_num,
-                        query=query,
-                    )
-
-                except Exception as e:
-                    self.logger.error(f"Error fetching page {page_num+1}: {e}")
-                    raise  # important: re-raise so tenacity can retry
-
-        desc = f"Fetching {len(param_sets)} pages"
-        progress_bar = tqdm(total=len(param_sets), desc=desc, colour="green")
-
-        tasks = [fetch_with_semaphore(params, page_num) for params, page_num in param_sets]
-
-        for future in asyncio.as_completed(tasks):
+        async def _do() -> str:
             try:
-                response = await future
-                if response:
-                    responses.append(response)
-            except Exception as e:
-                self.logger.error(f"Final failure after retries: {e}")
-                # Optional: collect failed params if needed
-                # failed.append((params, page_num))
-            
-            progress_bar.update(1)
+                async with httpx.AsyncClient(
+                    proxy=self.proxy,
+                    timeout=self.timeout,
+                    follow_redirects=True,
+                    headers={
+                        "User-Agent": self._ua.random,
+                        "Connection": "close",
+                    },
+                ) as client:
+                    resp = await client.get(url)
+            except (httpx.ConnectTimeout, httpx.ReadTimeout):
+                raise ScholarFetchTimeout from None
+            except httpx.TransportError as e:
+                raise ScholarFetchError(str(e)) from None
 
-        progress_bar.close()
+            html = resp.text
+            if any(marker in html for marker in self.CAPTCHA_MARKERS) or resp.status_code == 429:
+                raise ScholarFetchBlocked("Blocked by Google Scholar")
+            return html
 
-        return responses, failed
+        try:
+            return await _do()
+        except RetryError as e:
+            raise e.last_attempt.exception()  # type: ignore[misc]

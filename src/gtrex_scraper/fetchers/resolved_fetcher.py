@@ -7,7 +7,6 @@ A fetcher decorator that adds URL resolution to any base fetcher.
 from urllib.parse import urlparse
 
 from ..models import FetcherResponse
-
 from ..resolvers import ResolverFactory
 from ..utils import format_exception, setup_logger
 from .base_fetcher import BaseFetcher, handle_fetcher_exceptions
