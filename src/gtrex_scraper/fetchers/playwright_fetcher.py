@@ -14,10 +14,9 @@ import pyautogui
 import pygetwindow as gw
 from patchright.async_api import async_playwright, expect
 
-from gtrex_scraper.models import FetcherResponse
-
+from ..models import FetcherResponse
 from ..utils import extract_domain, setup_logger
-from .base_fetcher import BaseFetcher
+from .base_fetcher import BaseFetcher, handle_fetcher_exceptions
 
 logger = setup_logger(name=__name__)
 
@@ -28,8 +27,7 @@ _browser_lock = asyncio.Lock()
 _tab_creation_lock = asyncio.Lock()
 _mouse_lock = asyncio.Lock()
 _is_browser_initializing = False
-_active_tabs = 0
-_max_tabs = 10  # Maximum number of concurrent tabs
+_active_tabs = 0  # Counter for active tabs
 _active_pages = {}  # Dictionary to track active pages by domain
 _solved_captcha_domains = set()  # Set of domains where CAPTCHAs have been solved
 _captcha_solving_locks = {}
@@ -53,7 +51,6 @@ class PlaywrightFetcher(BaseFetcher):
         "heinonline.org": "#results > center > span.cite_title",
         "jstor.org": "div#turnaway-mount-point"
     }
-    DOMAINS_REQUIRING_MOUSE_MOVEMENT = ["researchgate.net", "sciencedirect.com"]
     
     def __init__(self, headless=False, minimal=False, use_proxy=None):
         """
@@ -90,6 +87,7 @@ class PlaywrightFetcher(BaseFetcher):
         }
         return domain in domains_requiring_playwright
 
+    @handle_fetcher_exceptions
     async def fetch(self, article_metadata: dict) -> FetcherResponse:
         """
         Navigate to the URL in a new tab of the shared browser and handle any CAPTCHAs.
@@ -103,142 +101,144 @@ class PlaywrightFetcher(BaseFetcher):
         # Extract URL from metadata
         url = article_metadata.get("url", "")
         if not url:
-            return self.create_response(
-                content_type="error",
+            return FetcherResponse.from_fetcher(
+                raw=None,
+                error=ValueError("MissingURLError: No URL provided in metadata"),
                 article_metadata=article_metadata,
-                errors=["No URL provided in metadata"]
+                source=self.__class__.__name__,
+                proxy_used=False
             )
         
         global _shared_browser, _shared_context, _active_tabs, _active_pages
         
-        try:
-            # Check if we should use headers for this domain
-            use_headers = self.should_use_headers(url)
-            
-            # Initialize or get the shared browser
-            browser_context = await self._get_browser_context(use_headers)
-            if not browser_context:
-                logger.error("Failed to initialize browser context")
-                return self.create_response(
-                    content_type="error",
-                    article_metadata=article_metadata,
-                    errors=["Failed to initialize browser context"]
-                )
-            
-            # Increment active tabs counter
-            _active_tabs += 1
-            
-            # Create a new page (tab)
-            async with _tab_creation_lock:
-                page = await browser_context.new_page()
-            
-            try:
-                # Extract domain from URL
-                domain = urlparse(url).netloc.replace("www.", "")
-                
-                # Add page to active pages for this domain
-                if domain not in _active_pages:
-                    _active_pages[domain] = []
-                _active_pages[domain].append(page)
-                
-                # Set up a flag to track if we've detected a PDF
-                is_pdf = False
-                pdf_url = None
-
-                # Set up a response listener to detect PDFs
-                def check_for_pdf(response):
-                    nonlocal is_pdf, pdf_url
-                    content_type = response.headers.get("content-type", "").lower()
-                    if "pdf" in content_type:
-                        is_pdf = True
-                        pdf_url = response.url
-                        logger.info(f"Detected PDF response: {response.url}")
-
-                # Add the listener before navigation
-                page.on("response", check_for_pdf)
-                
-                response = await page.goto(url, wait_until="load")
-                
-                # Handle CAPTCHA if present
-                await self._handle_captcha_if_needed(page, url)
-
-                if not is_pdf:
-                    # Wait for domain-specific content to load
-                    selector = self.WAIT_SELECTORS.get(domain, "body")
-                    
-                    try:
-                        await page.wait_for_function(
-                            """(selector) => {
-                                const el = document.querySelector(selector);
-                                return el && el.textContent.trim().length > 0;
-                            }""",
-                            arg=selector,
-                            timeout=15000
-                        )
-                        text = await page.content()
-                        content = None
-                        content_type = response.headers.get("content-type","Unknown")
-                    except Exception:
-                        logger.warning(f"Timed out waiting for content selector '{selector}' for {url}")
-                        text = await page.content()  # Get content anyway
-                        content = None
-                        content_type = response.headers.get("content-type","Unknown")
-
-                if is_pdf:
-                    if pdf_url and pdf_url != page.url:
-                        await page.goto(pdf_url, wait_until="networkidle")
-                    content = await self._download_pdf_content(page)
-                    text = None
-                    content_type = "application/pdf"
-
-                # Get response headers and status if available
-                headers = {}
-                status = None
-                if response:
-                    headers = response.headers
-                    status = response.status
-
-                # Try to import FastPlaywrightFetcher to register this page
-                try:
-                    from .fast_playwright_fetcher import FastPlaywrightFetcher
-                    domain = extract_domain(page.url)
-                    if domain:
-                        # Register this page for fast fetching of other URLs from this domain
-                        await FastPlaywrightFetcher.register_domain_page(domain, page)
-                except ImportError:
-                    # This is fine, just means FastPlaywrightFetcher isn't available
-                    pass
-                
-                fetcher_response = self.create_response(
-                    content_type=content_type,
-                    content=content,
-                    text=text,
-                    fetch_metadata={
-                        "status_code": status,
-                        "headers": headers,
-                        "url": page.url
-                    },
-                    article_metadata=article_metadata
-                )
-                
-                # Handle PDF download if needed
-                return await self.handle_pdf_download(fetcher_response, url, article_metadata)
-            finally:
-                # Always close the page, remove from active pages, and decrement the counter
-                await page.close()
-                if domain in _active_pages and page in _active_pages[domain]:
-                    _active_pages[domain].remove(page)
-                    if not _active_pages[domain]:
-                        del _active_pages[domain]
-                _active_tabs -= 1
-                
-        except Exception as e:
-            logger.error(f"Error fetching {url} with PlaywrightFetcher: {e}")
-            return self.create_response(
-                content_type="error",
+        # Check if we should use headers for this domain
+        use_headers = self.should_use_headers(url)
+        
+        # Initialize or get the shared browser
+        browser_context = await self._get_browser_context(use_headers)
+        if not browser_context:
+            logger.error("Failed to initialize browser context")
+            return FetcherResponse.from_fetcher(
+                raw=None,
+                error=ValueError("BrowserInitError: Failed to initialize browser context"),
                 article_metadata=article_metadata,
-                errors=[str(e)]
+                source=self.__class__.__name__,
+                proxy_used=False
             )
+        
+        # Increment active tabs counter
+        _active_tabs += 1
+        
+        # Create a new page (tab)
+        async with _tab_creation_lock:
+            page = await browser_context.new_page()
+        
+        try:
+            # Extract domain from URL
+            domain = urlparse(url).netloc.replace("www.", "")
+            
+            # Add page to active pages for this domain
+            if domain not in _active_pages:
+                _active_pages[domain] = []
+            _active_pages[domain].append(page)
+            
+            # Set up a flag to track if we've detected a PDF
+            is_pdf = False
+            pdf_url = None
+
+            # Set up a response listener to detect PDFs
+            def check_for_pdf(response):
+                nonlocal is_pdf, pdf_url
+                content_type = response.headers.get("content-type", "").lower()
+                if "pdf" in content_type:
+                    is_pdf = True
+                    pdf_url = response.url
+                    logger.info(f"Detected PDF response: {response.url}")
+
+            # Add the listener before navigation
+            page.on("response", check_for_pdf)
+            
+            response = await page.goto(url, wait_until="load")
+            
+            # Handle CAPTCHA if present
+            await self._handle_captcha_if_needed(page, url)
+
+            if not is_pdf:
+                # Wait for domain-specific content to load
+                selector = self.WAIT_SELECTORS.get(domain, "body")
+                
+                try:
+                    await page.wait_for_function(
+                        """(selector) => {
+                            const el = document.querySelector(selector);
+                            return el && el.textContent.trim().length > 0;
+                        }""",
+                        arg=selector,
+                        timeout=15000
+                    )
+                except Exception as e:
+                    logger.warning(f"Timed out waiting for content selector '{selector}' for {url}: {e}")
+                
+                # Get content regardless of whether selector was found
+                content_type = response.headers.get("content-type", "Unknown")
+
+            # Get page content
+            text = None
+            content = None
+            content_type = response.headers.get("content-type", "Unknown") if response else "Unknown"
+            
+            # Handle PDF content if detected
+            if is_pdf:
+                if pdf_url and pdf_url != page.url:
+                    await page.goto(pdf_url, wait_until="networkidle")
+                content = await self._download_pdf_content(page)
+                content_type = "application/pdf"
+            else:
+                # For non-PDF content, get the HTML
+                try:
+                    text = await page.content()
+                    logger.info(f"Got page content: {len(text)} characters")
+                except Exception as e:
+                    logger.error(f"Error getting page content: {e}")
+                    text = ""
+
+            # Try to import FastPlaywrightFetcher to register this page
+            try:
+                from .fast_playwright_fetcher import FastPlaywrightFetcher
+                domain = extract_domain(page.url)
+                if domain:
+                    # Register this page for fast fetching of other URLs from this domain
+                    await FastPlaywrightFetcher.register_domain_page(domain, page)
+            except ImportError:
+                # This is fine, just means FastPlaywrightFetcher isn't available
+                pass
+            
+            # Create the response with explicit content, text, and content_type
+            fetcher_response = FetcherResponse.from_fetcher(
+                raw=response,
+                content=content,
+                text=text,
+                content_type=content_type,
+                url=page.url,
+                article_metadata=article_metadata,
+                source=self.__class__.__name__,
+                proxy_used=self.use_proxy,
+                fetcher_specific={
+                    "url": page.url,
+                    "proxy": self.use_proxy
+                }
+            )
+            
+            # Handle PDF download if needed
+            return await self.handle_pdf_download(fetcher_response, url, article_metadata)
+        finally:
+            # Always close the page, remove from active pages, and decrement the counter
+            await page.close()
+            if domain in _active_pages and page in _active_pages[domain]:
+                _active_pages[domain].remove(page)
+                if not _active_pages[domain]:
+                    del _active_pages[domain]
+            _active_tabs -= 1
         
     async def _get_browser_context(self, use_headers=True):
         """

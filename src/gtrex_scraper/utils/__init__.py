@@ -23,11 +23,13 @@ from .utils import (
     extract_domain,
     extract_values_ai,
     find_largest_json_dict,
+    format_exception,
     get_oxylabs_proxy,
     has_value,
     is_empty_or_nan,
     load_dotenv,
     normalize,
+    validate_doi_field,
 )
 
 user_agent = UserAgent()
@@ -48,9 +50,11 @@ __all__ = [
     "PROJECT_DIR",
     "DOCUMENTS_DIR",
     "setup_logger",
+    "format_exception",
     "configure_third_party_loggers",
     "SearchTermFilter",
     "get_oxylabs_proxy",
     "compare_text_similarity",
     "classify_all_rows",
+    "validate_doi_field",
 ]

@@ -13,7 +13,7 @@ from gtrex_scraper.core.priorities import PRIORITY_METATAG
 from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 from gtrex_scraper.utils import compare_text_similarity, normalize
 
-from .base_extractor import BaseExtractor
+from .base_extractor import BaseExtractor, handle_extractor_exceptions
 
 
 class MetatagExtractor(BaseExtractor):
@@ -181,6 +181,7 @@ class MetatagExtractor(BaseExtractor):
         except Exception:
             return False
 
+    @handle_extractor_exceptions
     def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from HTML meta tags.
@@ -191,36 +192,32 @@ class MetatagExtractor(BaseExtractor):
         Returns:
             ExtractorResponse: A standardized response object with extracted metadata
         """
-        try:
-            # Get the soup object from the fetcher response
-            soup = fetcher_response.soup
-            if not soup:
-                return self.create_response(errors=["No HTML content available"])
-                
-            meta_tags = soup.find_all('meta')
-            
-            # Extract metadata from meta tags
-            metadata = self._extract_from_meta_tags(meta_tags)
-            
-            for key, value in metadata.items():
-                if isinstance(value, str):
-                    metadata[key] = html.unescape(value)
-                elif isinstance(value, list) and key != "creators":
-                    deduplicated = list(set([html.unescape(item) if isinstance(item, str) else item for item in value]))
-                    # For fields that shouldn't be lists (except tags), check for substring containment
-                    if key not in ["tags"] and len(deduplicated) > 1:
-                        deduplicated = self._deduplicate_by_substring(deduplicated)
-                        deduplicated = self._deduplicate_by_similarity(deduplicated)
-                            
-                    metadata[key] = deduplicated[0] if len(deduplicated) == 1 else deduplicated
-            
-            return self.create_response(metadata=metadata)
-        except Exception as e:
-            # If extraction fails, return error response
-            url = fetcher_response.article_metadata.get("url", "unknown")
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return self.create_response(
-                errors=[f"Error extracting metadata from {url}: {str(e)}"]
+                fetcher_response=fetcher_response,
+                errors=[{"NoContentError": "No HTML content available"}]
             )
+            
+        meta_tags = soup.find_all('meta')
+        
+        # Extract metadata from meta tags
+        metadata = self._extract_from_meta_tags(meta_tags)
+        
+        for key, value in metadata.items():
+            if isinstance(value, str):
+                metadata[key] = html.unescape(value)
+            elif isinstance(value, list) and key != "creators":
+                deduplicated = list(set([html.unescape(item) if isinstance(item, str) else item for item in value]))
+                # For fields that shouldn't be lists (except tags), check for substring containment
+                if key not in ["tags"] and len(deduplicated) > 1:
+                    deduplicated = self._deduplicate_by_substring(deduplicated)
+                    deduplicated = self._deduplicate_by_similarity(deduplicated)
+                        
+                metadata[key] = deduplicated[0] if len(deduplicated) == 1 else deduplicated
+        
+        return self.create_response(fetcher_response=fetcher_response, metadata=metadata)
     
     def _extract_from_meta_tags(self, meta_tags: list) -> dict[str, Any]:
         """

@@ -207,15 +207,13 @@ class ResultCollection:
                 'url': result.url,
                 'domain': result.domain or '',
                 'title': result.title,
-                'scholar_data': {
-                    'authors_source': result.authors_source,
-                    'description': result.description,
-                    'year': result.year,
-                    'cited_by_count': result.cited_by_count,
-                    'cited_by_url': result.cited_by_url,
-                    'doi': result.doi,
-                    'pdf_url': result.pdf_url
-                }
+                'authors_source': result.authors_source,
+                'description': result.description,
+                'year': result.year,
+                'cited_by_count': result.cited_by_count,
+                'cited_by_url': result.cited_by_url,
+                'doi': result.doi,
+                'pdf_url': result.pdf_url
             }
             
             article_infos.append(article_info)

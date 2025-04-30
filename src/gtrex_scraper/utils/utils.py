@@ -127,6 +127,18 @@ def extract_doi(text: str) -> str | None:
 
     return doi
 
+def validate_doi_field(metadata: dict) -> dict:
+    """
+    Validate and clean the DOI field in metadata if present.
+    Returns the metadata dict with validated DOI.
+    """
+    if 'doi' in metadata and has_value(metadata['doi']):
+        # Use the existing extract_doi function to validate
+        validated_doi = extract_doi(metadata['doi'])
+        metadata['doi'] = validated_doi  # Will be None if invalid
+    return metadata
+
+
 def arxiv_url_to_doi(arxiv_url: str) -> str | None:
     """
     Convert an arXiv URL to a DOI URL.
@@ -585,3 +597,10 @@ async def extract_values_ai(input_data: str, input_type: Literal['html', 'image'
     except ValidationError as e:
         print(f"Validation error: {e}")
         raise
+
+
+def format_exception(exc: Exception) -> dict[str, str]:
+    """Convert an exception to a standardized error dictionary format."""
+    error_type = type(exc).__name__
+    error_message = str(exc)
+    return {error_type: error_message}

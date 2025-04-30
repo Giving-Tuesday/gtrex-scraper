@@ -13,7 +13,7 @@ from typing import Any
 from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 
 from ..utils import find_largest_json_dict
-from .base_extractor import BaseExtractor
+from .base_extractor import BaseExtractor, handle_extractor_exceptions
 
 
 class DataLayerExtractor(BaseExtractor):
@@ -54,6 +54,7 @@ class DataLayerExtractor(BaseExtractor):
         except Exception:
             return False
 
+    @handle_extractor_exceptions
     def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from window.dataLayer script tags.
@@ -64,37 +65,41 @@ class DataLayerExtractor(BaseExtractor):
         Returns:
             ExtractorResponse: A standardized response object with extracted metadata
         """
-        try:
-            # Get the soup object from the fetcher response
-            soup = fetcher_response.soup
-            if not soup:
-                return self.create_response(errors=["No HTML content available"])
-                
-            # Find the script tag with window.dataLayer
-            script = soup.find("script", string=self.DATALAYER_PATTERN)
-            
-            if not script:
-                return self.create_response(errors=["No dataLayer script found"])
-                
-            try:
-                # Extract and parse dataLayer data
-                data = json.loads(find_largest_json_dict(script.decode_contents()))
-                
-                # Check if we have valid content data
-                if not data:
-                    return self.create_response(errors=["No valid data in dataLayer"])
-                    
-                # Transform the data to metadata
-                metadata = self._transform_datalayer_to_metadata(data)
-                return self.create_response(metadata=metadata)
-            except (json.JSONDecodeError, Exception) as e:
-                return self.create_response(errors=[f"Error parsing dataLayer JSON: {str(e)}"])
-            
-        except Exception as e:
-            # If extraction fails, return error response
-            url = fetcher_response.article_metadata.get("url", "unknown")
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return self.create_response(
-                errors=[f"Error extracting dataLayer metadata from {url}: {str(e)}"]
+                fetcher_response=fetcher_response,
+                errors=[{"NoContentError": "No HTML content available"}]
+            )
+            
+        # Find the script tag with window.dataLayer
+        script = soup.find("script", string=self.DATALAYER_PATTERN)
+        
+        if not script:
+            return self.create_response(
+                fetcher_response=fetcher_response,
+                errors=[{"NoDataLayerError": "No dataLayer script found"}]
+            )
+            
+        try:
+            # Extract and parse dataLayer data
+            data = json.loads(find_largest_json_dict(script.decode_contents()))
+            
+            # Check if we have valid content data
+            if not data:
+                return self.create_response(
+                    fetcher_response=fetcher_response,
+                    errors=[{"EmptyDataError": "No valid data in dataLayer"}]
+                )
+                
+            # Transform the data to metadata
+            metadata = self._transform_datalayer_to_metadata(data)
+            return self.create_response(fetcher_response=fetcher_response, metadata=metadata)
+        except json.JSONDecodeError as e:
+            return self.create_response(
+                fetcher_response=fetcher_response,
+                errors=[{"JSONDecodeError": f"Error parsing dataLayer JSON: {str(e)}"}]
             )
     
     def _transform_datalayer_to_metadata(self, data: dict[str, Any]) -> dict[str, Any]:

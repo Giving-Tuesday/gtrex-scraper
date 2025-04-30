@@ -6,11 +6,11 @@ A fetcher decorator that adds URL resolution to any base fetcher.
 
 from urllib.parse import urlparse
 
-from gtrex_scraper.models import FetcherResponse
+from ..models import FetcherResponse
 
 from ..resolvers import ResolverFactory
-from ..utils import setup_logger
-from .base_fetcher import BaseFetcher
+from ..utils import format_exception, setup_logger
+from .base_fetcher import BaseFetcher, handle_fetcher_exceptions
 
 logger = setup_logger(__name__)
 
@@ -31,6 +31,7 @@ class ResolvedFetcher(BaseFetcher):
         return self.base_fetcher.can_fetch(article_info)
     
     
+    @handle_fetcher_exceptions
     async def fetch(self, article_metadata: dict) -> FetcherResponse:
         """
         Fetch with URL resolution capability.
@@ -44,13 +45,12 @@ class ResolvedFetcher(BaseFetcher):
         # Extract URL from metadata
         url = article_metadata.get("url", "")
         if not url:
-            return FetcherResponse(
-                content_type="error",
-                text="",
-                fetch_metadata={"error": "No URL provided in metadata"},
+            return FetcherResponse.from_fetcher(
+                raw=None,
+                error=ValueError("MissingURLError: No URL provided in metadata"),
                 article_metadata=article_metadata,
                 source=self.__class__.__name__,
-                errors=["No URL provided in metadata"]
+                proxy_used=False
             )
         
         # First fetch with base fetcher
@@ -87,6 +87,10 @@ class ResolvedFetcher(BaseFetcher):
                         logger.warning(f"Failed to fetch resolved URL: {resolved_url}")
             except Exception as e:
                 logger.error(f"Error during URL resolution: {str(e)}")
+                # Add the resolution error to the initial response
+                if not initial_response.errors:
+                    initial_response.errors = []
+                initial_response.errors.append(format_exception(e))
         
         # If no resolution happened or resolution failed, return the original content
         return initial_response

@@ -12,7 +12,7 @@ from curl_cffi.requests import AsyncSession
 
 from ..models import FetcherResponse
 from ..utils import setup_logger, user_agent
-from .base_fetcher import BaseFetcher
+from .base_fetcher import BaseFetcher, handle_fetcher_exceptions
 
 logger = setup_logger(name=__name__)
 
@@ -72,75 +72,74 @@ class CurlFetcher(BaseFetcher):
             )
         return self.session
 
+    @handle_fetcher_exceptions
     async def fetch(self, article_metadata: dict) -> FetcherResponse:
         # Extract URL from metadata
         url = article_metadata.get("url", "")
         if not url:
-            return self.create_response(
-                content_type="error",
+            return FetcherResponse.from_fetcher(
+                raw=None,
+                error=ValueError("MissingURLError: No URL provided in metadata"),
                 article_metadata=article_metadata,
-                errors=["No URL provided in metadata"]
+                source=self.__class__.__name__,
+                proxy_used=False
             )
         
-        try:
-            headers = self.get_headers_for_url(url)
-            use_proxy = self.should_use_proxy(url, article_metadata)
-
-            
-            # Get or create the session with appropriate impersonation
-            session = await self._get_session(
-                impersonate="firefox133" if headers else None
-            )
-            
-            # Use the async session directly
-            response = await session.get(
-                url,
-                headers=headers,
-                proxies=self.proxy['http'] if use_proxy else None,
-                allow_redirects=True,
-                timeout=30
-            )
-            
-            if response.status_code == 200:
-                content = response.content
-                if content and len(content) > 20_000:  # Basic check for meaningful content
-                    logger.info(f"CurlFetcher successfully fetched {url} ({len(content)} bytes)")
-                    
-                    fetcher_response = self.create_response(
-                        content_type=response.headers.get('Content-Type','Unknown'),
-                        content=content,
-                        text=response.text,
-                        fetch_metadata={
-                            "status_code": response.status_code,
-                            "headers": dict(response.headers),
-                            "url": response.url
-                        },
-                        article_metadata=article_metadata
-                    )
-                    
-                    # Handle PDF download if needed
-                    return await self.handle_pdf_download(fetcher_response, url, article_metadata)
-                else:
-                    logger.warning(f"CurlFetcher: Got 200 response but content too short ({len(content) if content else 0} bytes)")
+        headers = self.get_headers_for_url(url)
+        use_proxy = self.should_use_proxy(url, article_metadata)
+        
+        # Get or create the session with appropriate impersonation
+        session = await self._get_session(
+            impersonate="firefox133" if headers else None
+        )
+        
+        # Use the async session directly
+        response = await session.get(
+            url,
+            headers=headers,
+            proxies=self.proxy['http'] if use_proxy else None,
+            allow_redirects=True,
+            timeout=30
+        )
+        
+        if response.status_code == 200:
+            content = response.content
+            if content and len(content) > 20_000:  # Basic check for meaningful content
+                logger.info(f"CurlFetcher successfully fetched {url} ({len(content)} bytes)")
+                
+                # Create a FetcherResponse with content and text properly set
+                fetcher_response = FetcherResponse.from_fetcher(
+                    raw=response,
+                    article_metadata=article_metadata,
+                    source=self.__class__.__name__,
+                    proxy_used=use_proxy,
+                    fetcher_specific={
+                        "status_code": response.status_code,
+                        "headers": dict(response.headers),
+                        "url": response.url,
+                        "proxy": use_proxy,
+                    }
+                )
+                
+                # Handle PDF download if needed
+                return await self.handle_pdf_download(fetcher_response, url, article_metadata)
             else:
-                logger.warning(f"CurlFetcher: Got non-200 status code: {response.status_code} for {url}")
-            
-            # Return error response for any failure case
-            return self.create_response(
-                content_type="error",
-                article_metadata=article_metadata,
-                fetch_metadata={
-                    "status_code": response.status_code if 'response' in locals() else None,
-                },
-                errors=["Content too short or non-200 status code"]
-            )
-        except Exception as e:
-            logger.error(f"CurlFetcher: Error fetching {url}: {str(e)}")
-            return self.create_response(
-                content_type="error",
-                article_metadata=article_metadata,
-                errors=[str(e)]
-            )
+                logger.warning(f"CurlFetcher: Got 200 response but content too short ({len(content) if content else 0} bytes)")
+        else:
+            logger.warning(f"CurlFetcher: Got non-200 status code: {response.status_code} for {url}")
+        
+        # Return error response for any failure case
+        return FetcherResponse.from_fetcher(
+            raw=response if 'response' in locals() else None,
+            error=ValueError("FetchError: Content too short or non-200 status code"),
+            article_metadata=article_metadata,
+            source=self.__class__.__name__,
+            proxy_used=use_proxy,
+            fetcher_specific={
+                "status_code": response.status_code if 'response' in locals() else None,
+                "proxy": use_proxy
+            }
+        )
     
     async def close(self):
         """Close the session if it exists."""

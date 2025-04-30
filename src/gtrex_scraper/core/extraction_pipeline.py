@@ -20,7 +20,7 @@ from gtrex_scraper.models import (
     MergedMetadataResponse,
     MetadataContribution,
 )
-from gtrex_scraper.utils import is_empty_or_nan, setup_logger
+from gtrex_scraper.utils import is_empty_or_nan, setup_logger, validate_doi_field
 
 logger = setup_logger(__name__)
 
@@ -116,7 +116,7 @@ class ExtractionPipeline:
             # No results, just use the base metadata
             # Create an empty MergedMetadataResponse with just the base metadata
             return MergedMetadataResponse(
-                metadata=base_metadata,
+                metadata=validate_doi_field(base_metadata),
                 contributions=[],
                 field_sources={key: "ExtractionPipeline" for key in base_metadata},
                 field_priorities={key: 50 for key in base_metadata},
@@ -206,6 +206,8 @@ class ExtractionPipeline:
                         field_sources[key] = response.source  # Track source
 
         # Create and return a MergedMetadataResponse
+        merged = validate_doi_field(merged)
+
         return MergedMetadataResponse(
             metadata=merged,
             contributions=contributions,

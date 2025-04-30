@@ -13,7 +13,7 @@ from gtrex_scraper.core.priorities import PRIORITY_ADOBE
 from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 
 from ..utils import find_largest_json_dict
-from .base_extractor import BaseExtractor
+from .base_extractor import BaseExtractor, handle_extractor_exceptions
 
 
 class AdobeDigitalDataExtractor(BaseExtractor):
@@ -59,6 +59,7 @@ class AdobeDigitalDataExtractor(BaseExtractor):
         except Exception:
             return False
 
+    @handle_extractor_exceptions
     def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from Adobe Digital Data script tags.
@@ -69,38 +70,42 @@ class AdobeDigitalDataExtractor(BaseExtractor):
         Returns:
             ExtractorResponse: A standardized response object with extracted metadata
         """
-        try:
-            # Get the soup object from the fetcher response
-            soup = fetcher_response.soup
-            if not soup:
-                return self.create_response(errors=["No HTML content available"])
-                
-            # Find the Adobe Digital Data script tag
-            script = soup.select_one("#adobeDigitalData")
-            
-            if not script:
-                return self.create_response(errors=["No Adobe Digital Data script found"])
-                
-            try:
-                # Extract and parse Adobe Digital Data
-                script_content = script.decode_contents()
-                data = json.loads(find_largest_json_dict(script_content))
-                
-                # Check if we have valid content data
-                if not data or 'content' not in data:
-                    return self.create_response(errors=["No valid content data in Adobe Digital Data"])
-                    
-                # Transform the data to metadata
-                metadata = self._transform_adobe_data_to_metadata(data)
-                return self.create_response(metadata=metadata)
-            except (json.JSONDecodeError, Exception) as e:
-                return self.create_response(errors=[f"Error parsing Adobe Digital Data JSON: {str(e)}"])
-            
-        except Exception as e:
-            # If extraction fails, return error response
-            url = fetcher_response.article_metadata.get("url", "unknown")
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return self.create_response(
-                errors=[f"Error extracting Adobe Digital Data metadata from {url}: {str(e)}"]
+                fetcher_response=fetcher_response,
+                errors=[{"NoContentError": "No HTML content available"}]
+            )
+            
+        # Find the Adobe Digital Data script tag
+        script = soup.select_one("#adobeDigitalData")
+        
+        if not script:
+            return self.create_response(
+                fetcher_response=fetcher_response,
+                errors=[{"NoScriptError": "No Adobe Digital Data script found"}]
+            )
+            
+        try:
+            # Extract and parse Adobe Digital Data
+            script_content = script.decode_contents()
+            data = json.loads(find_largest_json_dict(script_content))
+            
+            # Check if we have valid content data
+            if not data or 'content' not in data:
+                return self.create_response(
+                    fetcher_response=fetcher_response,
+                    errors=[{"NoContentDataError": "No valid content data in Adobe Digital Data"}]
+                )
+                
+            # Transform the data to metadata
+            metadata = self._transform_adobe_data_to_metadata(data)
+            return self.create_response(fetcher_response=fetcher_response, metadata=metadata)
+        except json.JSONDecodeError as e:
+            return self.create_response(
+                fetcher_response=fetcher_response,
+                errors=[{"JSONDecodeError": f"Error parsing Adobe Digital Data JSON: {str(e)}"}]
             )
     
     def _transform_adobe_data_to_metadata(self, data: dict[str, Any]) -> dict[str, Any]:

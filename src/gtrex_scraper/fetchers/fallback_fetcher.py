@@ -10,12 +10,10 @@ Note: If a timeout error occurs with any fetcher, we immediately return an error
 response instead of trying other fetchers.
 """
 
-import asyncio
 
 import httpx
 
-from gtrex_scraper.models import FetcherResponse
-
+from ..models import FetcherResponse
 from ..utils import extract_domain, setup_logger
 from .base_fetcher import BaseFetcher
 from .curl_fetcher import CurlFetcher
@@ -48,7 +46,7 @@ class FallbackFetcher(BaseFetcher):
         # Create instances of the fetchers we'll use
         self.http_fetcher = HttpFetcher(use_proxy)
         self.curl_fetcher = CurlFetcher(use_proxy)
-        self.playwright_fetcher = PlaywrightFetcher(use_proxy)
+        self.playwright_fetcher = PlaywrightFetcher(use_proxy=use_proxy)
         
         # Store the callback for cache updates
         self.cache_update_callback = cache_update_callback
@@ -75,13 +73,18 @@ class FallbackFetcher(BaseFetcher):
         Returns:
             FetcherResponse: The standardized response object
         """
+        # Extract preferred fetcher if specified in metadata
+        preferred_fetcher = article_metadata.pop('_preferred_fetcher', None)
+        
         # Extract URL from metadata
         url = article_metadata.get("url", "")
         if not url:
-            return self.create_response(
-                content_type="error",
+            return FetcherResponse.from_fetcher(
+                raw=None,
+                error=ValueError("MissingURLError: No URL provided in metadata"),
                 article_metadata=article_metadata,
-                errors=["No URL provided in metadata"]
+                source=self.__class__.__name__,
+                proxy_used=False
             )
         
         tried_fetchers = []
@@ -92,146 +95,102 @@ class FallbackFetcher(BaseFetcher):
         if domain and any(domain.endswith(pd) for pd in self.PLAYWRIGHT_ONLY_DOMAINS):
             logger.info(f"Domain {domain} is configured to use Playwright directly")
             tried_fetchers.append("PlaywrightFetcher")
-            try:
-                playwright_response = await self.playwright_fetcher.fetch(article_metadata)
-                if playwright_response.text:
-                    logger.info(f"✅ Successfully fetched {url} with PlaywrightFetcher ({len(playwright_response.text)} bytes)")
-                    # Update cache if callback provided
-                    if self.cache_update_callback and domain:
-                        self.cache_update_callback(domain, "PlaywrightFetcher")
-                    return playwright_response
-                else:
-                    logger.warning(f"PlaywrightFetcher failed for {url}")
-            except Exception as e:
-                logger.error(f"Error with PlaywrightFetcher: {str(e)}")
             
-            # If Playwright fails for a Playwright-only domain, return error
-            return self.create_response(
-                content_type="error",
-                article_metadata=article_metadata,
-                errors=["Playwright fetcher failed for Playwright-only domain"]
-            )
-        
-        # Helper method to check if an exception is a timeout or connection error
-        def is_timeout_or_connection_error(exception):
-            """Check if an exception is a timeout or connection error."""
-            error_str = str(exception).lower()
-            
-            # If error message is empty, treat as a timeout
-            if not error_str:
-                return True
-                
-            # Indicators for timeout or connection issues
-            error_indicators = [
-                # Timeout indicators
-                "timeout", "timed out", "read timeout", "connect timeout",
-                "connection timeout", "operation timed out",
-                # Connection error indicators
-                "connection reset", "connection refused", "connection error",
-                "failed to connect", "connection closed", "recv failure",
-                "connection aborted", "eof", "broken pipe"
-            ]
-            
-            # Check if any indicator is in the error message
-            return any(indicator in error_str for indicator in error_indicators)
-        
-        # 1. First try with regular HTTP requests
-        http_response = None
-        try:
-            logger.info(f"Step 1: Attempting to fetch {url} with HttpFetcher")
-            tried_fetchers.append("HttpFetcher")
-            http_response = await self.http_fetcher.fetch(article_metadata)
-
-            if self._is_valid_response(http_response):
-                logger.info(f"✅ Successfully fetched {url} with HttpFetcher")
-                # Update cache if callback provided
-                if self.cache_update_callback and domain:
-                    self.cache_update_callback(domain, "HttpFetcher")
-                return http_response
-            else:
-                logger.warning(f"HttpFetcher failed to return valid content for {url}")
-
-        except Exception as e:
-            logger.error(f"Error with HttpFetcher: {str(e)}")
-            # If it's a timeout or connection error, return immediately with an error response
-            if is_timeout_or_connection_error(e) or isinstance(e, asyncio.TimeoutError | TimeoutError):
-                logger.warning(f"⏱️ Timeout or connection error detected with HttpFetcher for {url}, skipping other fetchers")
-                return self.create_response(
-                    content_type="error",
-                    article_metadata=article_metadata,
-                    errors=[f"Timeout or connection error with HttpFetcher: {str(e)}"]
-                )
-        
-        # 2. Next, try with curl_cffi
-        curl_response = None
-        try:
-            logger.info(f"Step 2: Attempting to fetch {url} with CurlFetcher")
-            tried_fetchers.append("CurlFetcher")
-            curl_response = await self.curl_fetcher.fetch(article_metadata)
-            if self._is_valid_response(curl_response):
-                logger.info(f"✅ Successfully fetched {url} with CurlFetcher")
-                # Update cache if callback provided
-                if self.cache_update_callback and domain:
-                    self.cache_update_callback(domain, "CurlFetcher")
-                return curl_response
-            else:
-                logger.warning(f"CurlFetcher failed to return valid content for {url}")
-
-        except Exception as e:
-            logger.error(f"Error with CurlFetcher: {str(e)}")
-            # If it's a timeout or connection error, return immediately with an error response
-            if is_timeout_or_connection_error(e) or isinstance(e, asyncio.TimeoutError | TimeoutError):
-                logger.warning(f"⏱️ Timeout or connection error detected with CurlFetcher for {url}, skipping other fetchers")
-                return self.create_response(
-                    content_type="error",
-                    article_metadata=article_metadata,
-                    errors=[f"Timeout or connection error with CurlFetcher: {str(e)}"]
-                )
-        
-        # 3. As a last resort, use Playwright
-        playwright_response = None
-        try:
-            logger.info(f"Step 3: Attempting to fetch {url} with PlaywrightFetcher")
-            tried_fetchers.append("PlaywrightFetcher")
+            # For Playwright-only domains, we directly use the Playwright fetcher
             playwright_response = await self.playwright_fetcher.fetch(article_metadata)
+            
+            # Check if the response is valid
             if self._is_valid_response(playwright_response):
-                logger.info(f"✅ Successfully fetched {url} with PlaywrightFetcher")
+                logger.info(f"✅ Successfully fetched {url} with PlaywrightFetcher ({len(playwright_response.text or '')} bytes)")
                 # Update cache if callback provided
                 if self.cache_update_callback and domain:
                     self.cache_update_callback(domain, "PlaywrightFetcher")
                 return playwright_response
             else:
-                logger.warning(f"PlaywrightFetcher failed to return valid content for {url}")
-        except Exception as e:
-            logger.error(f"Error with PlaywrightFetcher: {str(e)}")
-            # If it's a timeout or connection error, return immediately with an error response
-            if is_timeout_or_connection_error(e) or isinstance(e, asyncio.TimeoutError | TimeoutError):
-                logger.warning(f"⏱️ Timeout or connection error detected with PlaywrightFetcher for {url}, skipping other fetchers")
-                return self.create_response(
-                    content_type="error",
-                    article_metadata=article_metadata,
-                    errors=[f"Timeout or connection error with PlaywrightFetcher: {str(e)}"]
-                )
+                logger.warning(f"PlaywrightFetcher failed for Playwright-only domain {domain}")
+                # If Playwright fails for a Playwright-only domain, return error
+                if playwright_response.content_type == "error":
+                    # Return the existing error response
+                    return playwright_response
+                else:
+                    # Create a new error response
+                    return FetcherResponse.from_fetcher(
+                            raw=None,
+                            error=ValueError("PlaywrightError: Playwright fetcher failed for Playwright-only domain"),
+                            article_metadata=article_metadata,
+                            source=self.__class__.__name__,
+                            proxy_used=False
+                        )
+        
+        # Determine the fetcher sequence based on preferred_fetcher
+        fetchers_to_try = []
+        if preferred_fetcher == "HttpFetcher":
+            fetchers_to_try = [
+                (self.http_fetcher, "HttpFetcher"),
+                (self.curl_fetcher, "CurlFetcher"),
+                (self.playwright_fetcher, "PlaywrightFetcher")
+            ]
+        elif preferred_fetcher == "CurlFetcher":
+            fetchers_to_try = [
+                (self.curl_fetcher, "CurlFetcher"),
+                (self.http_fetcher, "HttpFetcher"),
+                (self.playwright_fetcher, "PlaywrightFetcher")
+            ]
+        elif preferred_fetcher == "PlaywrightFetcher":
+            fetchers_to_try = [
+                (self.playwright_fetcher, "PlaywrightFetcher"),
+                (self.http_fetcher, "HttpFetcher"),
+                (self.curl_fetcher, "CurlFetcher")
+            ]
+        else:
+            # Default sequence
+            fetchers_to_try = [
+                (self.http_fetcher, "HttpFetcher"),
+                (self.curl_fetcher, "CurlFetcher"),
+                (self.playwright_fetcher, "PlaywrightFetcher")
+            ]
+            
+        logger.info(f"Using fetcher sequence: {[name for _, name in fetchers_to_try]}")
+        
+        # Try each fetcher in sequence
+        last_response = None
+        for fetcher, fetcher_name in fetchers_to_try:
+            tried_fetchers.append(fetcher_name)
+            # We don't use try/except here because individual fetchers already handle their own exceptions
+            logger.info(f"Attempting to fetch {url} with {fetcher_name}")
+            response = await fetcher.fetch(article_metadata)
+            last_response = response  # Store even if not valid
+            
+            # Check if the response indicates a timeout or connection error
+            if self._is_timeout_or_connection_error_response(response):
+                logger.warning(f"⏱️ Timeout or connection error detected in {fetcher_name} response for {url}, skipping other fetchers")
+                return response  # Return the error response directly
+            
+            # Check if the response is valid
+            if self._is_valid_response(response):
+                logger.info(f"✅ Successfully fetched {url} with {fetcher_name}")
+                # Update cache if callback provided
+                if self.cache_update_callback and domain:
+                    self.cache_update_callback(domain, fetcher_name)
+                return response
+            else:
+                logger.warning(f"{fetcher_name} failed to return valid content for {url}, trying next fetcher")
         
         # If we get here, all fetchers failed - log what we tried
         logger.error(f"⛔ All fetchers failed for {url}. Tried: {', '.join(tried_fetchers)}")
         
         # Try to return the best response we got, even if it wasn't great
-        if playwright_response:
-            logger.warning("Returning PlaywrightFetcher content as last resort")
-            return playwright_response
-        elif curl_response:
-            logger.warning("Returning CurlFetcher content as last resort")
-            return curl_response
-        elif http_response:
-            logger.warning("Returning HttpFetcher content as last resort")
-            return http_response
+        if last_response:
+            logger.warning(f"Returning {last_response.source} content as last resort")
+            return last_response
         else:
-            return self.create_response(
-                content_type="error",
-                article_metadata=article_metadata,
-                errors=[f"All fetchers failed for {url}"]
-            )
+            return FetcherResponse.from_fetcher(
+                    raw=None,
+                    error=ValueError(f"FetchError: All fetchers failed for {url}"),
+                    article_metadata=article_metadata,
+                    source=self.__class__.__name__,
+                    proxy_used=self.should_use_proxy(url, article_metadata)
+                )
         
     async def _check_status_code(self, url):
         """
@@ -257,8 +216,51 @@ class FallbackFetcher(BaseFetcher):
     @staticmethod
     def _is_valid_response(response):
         """Check if a response is valid (either a PDF or has sufficient text)"""
+        # Check for error responses
+        if response and response.content_type == "error":
+            return False
+            
         # PDFs are always valid regardless of text length
         if response and response.content_type and "pdf" in response.content_type.lower():
             return True
+            
         # For non-PDFs, check text length
         return response and response.text and len(response.text) > 20_000
+        
+    def _is_timeout_or_connection_error_response(self, response):
+        """Check if a response object indicates a timeout or connection error."""
+        # Check for errors array
+        if response and response.errors:
+            # Check for timeout error types
+            timeout_error_types = [
+                "TimeoutError", "ConnectTimeout", "ReadTimeout", "ConnectionError",
+                "ConnectionRefusedError", "ConnectionResetError", "ConnectionAbortedError"
+            ]
+            
+            # Check if any error has a timeout error type
+            for error_dict in response.errors:
+                for error_type in error_dict.keys():
+                    if error_type in timeout_error_types:
+                        return True
+            
+            # Check error messages for timeout indicators
+            error_text = " ".join([
+                message for error_dict in response.errors 
+                for message in error_dict.values()
+            ]).lower()
+            
+            # Indicators for timeout or connection issues
+            error_indicators = [
+                # Timeout indicators
+                "timeout", "timed out", "read timeout", "connect timeout",
+                "connection timeout", "operation timed out",
+                # Connection error indicators
+                "connection reset", "connection refused", "connection error",
+                "failed to connect", "connection closed", "recv failure",
+                "connection aborted", "eof", "broken pipe"
+            ]
+            
+            return any(indicator in error_text for indicator in error_indicators)
+        
+        # No errors found that indicate timeout/connection error
+        return False

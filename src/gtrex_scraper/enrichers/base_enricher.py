@@ -13,24 +13,27 @@ from typing import Any
 import httpx
 
 from gtrex_scraper.models import EnricherResponse
-from gtrex_scraper.utils import get_oxylabs_proxy, is_empty_or_nan
+from gtrex_scraper.utils import (
+    get_oxylabs_proxy,
+    is_empty_or_nan,
+    setup_logger,
+    user_agent,
+)
 
+logger = setup_logger(__name__)
 
 class BaseEnricher(ABC):
     """Base class for all enrichers that fetch metadata from external sources."""
-    PRIORITY = 70
-
-    
-    
+    PRIORITY = 70    
     MAX_BATCH_SIZE = 1  # Default maximum batch size if not specified in subclass
+    USER_AGENT = user_agent
     
     def __init__(self):
         """Initialize common enricher properties."""
         self.stats = {'total_enriched': 0, 'fields_enriched': {}}
         self.cache = {}  # Simple cache indexed by identifier
-        self.HEADERS = {
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
-        }
+        
+        self.HEADERS = {"User-Agent":self.USER_AGENT.random}
 
     @abstractmethod
     def can_enrich(self, metadata: dict[str, Any]) -> bool:
@@ -142,7 +145,7 @@ class BaseEnricher(ABC):
                     
                     return None
                 except Exception as e:
-                    print(f"API request error: {e}")
+                    logger.error(f"API request error for URL: {url} - {e} (attempt {retries + 1})")
                     delay = base_delay * (2**retries)
                     await asyncio.sleep(delay)
                     retries += 1
@@ -189,14 +192,23 @@ class BaseEnricher(ABC):
                 
             # Parse response
             items = self._parse_api_response(response)
-                
+
+            found_ids = set()
+            
             # Update cache and results
             for item in items:
                 id = self._extract_id_from_item(item)
                 if id:
-                    self.cache[id] = item
+                    self.cache[id.lower() if isinstance(id, str) else id] = item
                     results.append(item)
-                
+                    found_ids.add(id.lower() if isinstance(id, str) else id)
+    
+        # Cache "not found" results with empty dict or None
+            for id in batch:
+                norm_id = id.lower() if isinstance(id, str) else id
+                if norm_id not in found_ids and norm_id not in self.cache:
+                    self.cache[norm_id] = None  # or {} if you prefer
+        
             # Add delay between batches
             if i + batch_size < len(to_fetch):
                 await asyncio.sleep(1)
@@ -215,7 +227,7 @@ class BaseEnricher(ABC):
         """
         try:
             # Extract identifiers
-            identifiers = list(set(self._extract_identifiers(metadata)))
+            identifiers = [id.lower() if isinstance(id, str) else id for id in set(self._extract_identifiers(metadata))]
             if not identifiers:
                 return self.create_response(errors=["No identifiers found for enrichment"])
             
@@ -372,7 +384,7 @@ class BaseEnricher(ABC):
                                 for item in items:
                                     id = identifier
                                     if id:
-                                        self.cache[id] = item
+                                        self.cache[id.lower()] = item
                                         results.append(item)
                 
                 return results
@@ -391,7 +403,7 @@ class BaseEnricher(ABC):
                 for item in items:
                     id = identifier
                     if id:
-                        self.cache[id] = item
+                        self.cache[id.lower()] = item
                         results.append(item)
             except Exception as e:
                 print(f"Error fetching data for {identifier}: {e}")
@@ -441,8 +453,8 @@ class BaseEnricher(ABC):
         # Check cache if requested
         if use_cache:
             for id in identifiers:
-                if id in self.cache:
-                    results.append(self.cache[id])
+                if id.lower() in self.cache:
+                    results.append(self.cache[id.lower()])
                 else:
                     to_fetch.append(id)
         else:
@@ -452,25 +464,37 @@ class BaseEnricher(ABC):
     
     def create_response(self, 
                       metadata: dict[str, Any] = None, 
-                      errors: list[str] = None, 
+                      errors: list[str | dict[str, str]] = None, 
                       confidence: float = 1.0) -> EnricherResponse:
         """
         Create a standardized EnricherResponse object.
         
         Args:
             metadata: The enriched metadata, or None if enrichment failed
-            errors: Any errors encountered during enrichment
+            errors: Any errors encountered during enrichment (strings or dictionaries)
             confidence: Confidence in the enrichment (0.0-1.0)
             
         Returns:
             EnricherResponse: A standardized response object
         """
+        # Initialize errors if not provided
+        if errors is None:
+            errors = []
+        
+        # Convert any string errors to the dictionary format
+        formatted_errors = []
+        for error in errors:
+            if isinstance(error, str):
+                formatted_errors.append({"GenericError": error})
+            else:
+                formatted_errors.append(error)
+        
         return EnricherResponse(
             metadata=metadata or {},
             source=self.__class__.__name__,
             priority=self.get_priority(),
             confidence=confidence,
-            errors=errors or []
+            errors=formatted_errors
         )
         
     def get_priority(self) -> int:

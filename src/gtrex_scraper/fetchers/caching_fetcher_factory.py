@@ -53,20 +53,13 @@ class CachingFetcherFactory:
         """Initialize the cache with known domain preferences."""
         # Domains known to work best with Playwright
         playwright_domains = [
-            "tandfonline.com",
-            "researchgate.net",
-            "sciencedirect.com", 
             "osf.io",
             "apha.confex.com"
         ]
         
         # Domains known to work best with Curl
         curl_domains = [
-            "onlinelibrary.wiley.com",
-            "journals.sagepub.com",
-            "springer.com"
         ]
-        
         # Populate the cache
         for domain in playwright_domains:
             self.domain_fetcher_cache[domain] = "PlaywrightFetcher"
@@ -157,27 +150,26 @@ class CachingFetcherFactory:
             A fetcher optimized for the article's domain
         """
         url = article_info.get("url", "")
-        if not url:
-            # No URL provided, use default fallback
-            fetcher = self._get_fallback_fetcher()
-        else:
+        
+        # Always use the fallback fetcher as the base
+        fallback_fetcher = self._get_fallback_fetcher()
+        
+        if url:
             # Get the domain from the URL
             domain = self.get_domain(url)
             
             if domain and domain in self.domain_fetcher_cache:
                 # We have a cached fetcher for this domain
                 fetcher_name = self.domain_fetcher_cache[domain]
-                logger.info(f"Using cached {fetcher_name} for {domain}")
+                logger.info(f"Using cached {fetcher_name} for {domain} (via fallback)")
                 
                 # Special case for PlaywrightFetcher - check if we can use fast version
                 if check_fast_playwright and fetcher_name == "PlaywrightFetcher" and self.fast_playwright_fetcher.can_fetch(article_info):
                     logger.info(f"Using FastPlaywrightFetcher for {domain} instead of PlaywrightFetcher")
-                    fetcher = self.fast_playwright_fetcher
-                else:
-                    fetcher = self.get_specialized_fetcher(fetcher_name, article_info)
-            else:
-                # No cached fetcher, use fallback with learning
-                fetcher = self._get_fallback_fetcher()
+                    fetcher_name = "FastPlaywrightFetcher"
+                
+                # Add preferred fetcher to article_info
+                article_info['_preferred_fetcher'] = fetcher_name
         
         # Always wrap the fetcher with URL resolution
-        return ResolvedFetcher(fetcher, use_proxy=self.use_proxy)
+        return ResolvedFetcher(fallback_fetcher, use_proxy=self.use_proxy)

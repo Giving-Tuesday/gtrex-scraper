@@ -43,17 +43,17 @@ class MetadataService:
         """
         export_dir = Path(article_infos[0].get("directory", ""))
         # Phase 1: Fetch all content
-        fetcher_responses = await self.fetcher_pipeline.run(article_infos)
+        self.fetcher_responses = await self.fetcher_pipeline.run(article_infos)
         
         # Phase 2: Extract metadata using extraction pipeline
-        extractor_responses = await self.extraction_pipeline.run(fetcher_responses)
+        self.extractor_responses = await self.extraction_pipeline.run(self.fetcher_responses)
         
         # Phase 3: Enrich metadata using enrichment pipeline
-        enricher_responses = await self.enrichment_pipeline.run(extractor_responses)
+        self.enricher_responses = await self.enrichment_pipeline.run(self.extractor_responses)
 
         # Return just the metadata (without priorities)
-        self.final_metadata = pd.DataFrame([response.metadata for response in enricher_responses])
+        self.final_metadata = pd.DataFrame([response.metadata for response in self.enricher_responses])
         self.final_metadata.to_csv(export_dir / f"metadata_{int(time.time())}.csv", index=False)
         print(f"Metadata saved to {(export_dir / f'metadata_{int(time.time())}.csv').relative_to(DOCUMENTS_DIR)}")
 
-        self.responses = [response for response in enricher_responses]
+        self.responses = [response for response in self.enricher_responses]

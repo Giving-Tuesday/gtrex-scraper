@@ -19,7 +19,7 @@ from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 from gtrex_scraper.utils import has_value, is_empty_or_nan
 
 from ..utils import setup_logger
-from .base_extractor import BaseExtractor
+from .base_extractor import BaseExtractor, handle_extractor_exceptions
 
 logger = setup_logger(name=__name__)
 
@@ -282,6 +282,7 @@ class ZoteroExtractor(BaseExtractor):
         # Zotero translation server can attempt to extract metadata from any web URL
         return bool(url) and url.startswith(('http://', 'https://'))
     
+    @handle_extractor_exceptions
     async def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata using the Zotero translation server.
@@ -294,37 +295,41 @@ class ZoteroExtractor(BaseExtractor):
         """
         # Get URL from article_metadata
         url = fetcher_response.article_metadata.get("url", "")
-        # Try to contact the Zotero translation server
-        try:
-            response = await self._async_request(
-                f"{self.translation_server_url}/web",
-                method="POST",
-                headers={'Content-Type': 'text/plain'},
-                data=url.encode('utf-8')
+        if not url:
+            return self.create_response(
+                fetcher_response=fetcher_response,
+                errors=[{"MissingURLError": "No URL provided in metadata"}]
             )
             
-            if response.status_code == 200:
-                data = response.json()
-                if data:
-                    zotero_data = data[0]  # First result
-                    
-                    # Clean and transform the data
-                    cleaned_data = self._clean_zotero_data(zotero_data)
-                    
-                    # Add additional information from article_metadata
-                    cleaned_data.update({
-                        k: v for k, v in fetcher_response.article_metadata.items() 
-                        if k not in cleaned_data or is_empty_or_nan(cleaned_data[k])
-                    })
-                    
-                    return self.create_response(metadata=cleaned_data)
-                    
-            # Return error response on failure
-            return self.create_response(errors=["No data returned from Zotero translation server"])
-            
-        except Exception as e:
-            # Return error response on failure
-            return self.create_response(errors=[f"Error extracting metadata with Zotero: {str(e)}"])
+        # Try to contact the Zotero translation server
+        response = await self._async_request(
+            f"{self.translation_server_url}/web",
+            method="POST",
+            headers={'Content-Type': 'text/plain'},
+            data=url.encode('utf-8')
+        )
+        
+        if response.status_code == 200:
+            data = response.json()
+            if data:
+                zotero_data = data[0]  # First result
+                
+                # Clean and transform the data
+                cleaned_data = self._clean_zotero_data(zotero_data)
+                
+                # Add additional information from article_metadata
+                cleaned_data.update({
+                    k: v for k, v in fetcher_response.article_metadata.items() 
+                    if k not in cleaned_data or is_empty_or_nan(cleaned_data[k])
+                })
+                
+                return self.create_response(fetcher_response=fetcher_response, metadata=cleaned_data)
+                
+        # Return error response on failure
+        return self.create_response(
+            fetcher_response=fetcher_response,
+            errors=[{"ZoteroError": "No data returned from Zotero translation server"}]
+        )
     
     async def _async_request(self, url, method="GET", **kwargs):
         """

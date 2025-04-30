@@ -9,7 +9,7 @@ from gtrex_scraper.core.priorities import PRIORITY_JSONLD
 from gtrex_scraper.models import ExtractorResponse, FetcherResponse
 from gtrex_scraper.utils import find_largest_json_dict
 
-from .base_extractor import BaseExtractor
+from .base_extractor import BaseExtractor, handle_extractor_exceptions
 
 
 class JsonLdExtractor(BaseExtractor):
@@ -54,6 +54,7 @@ class JsonLdExtractor(BaseExtractor):
         except Exception:
             return False
 
+    @handle_extractor_exceptions
     def extract(self, fetcher_response: FetcherResponse) -> ExtractorResponse:
         """
         Extract metadata from JSON-LD script tags.
@@ -64,57 +65,62 @@ class JsonLdExtractor(BaseExtractor):
         Returns:
             ExtractorResponse: A standardized response object with extracted metadata
         """
-        try:
-            # Get the soup object from the fetcher response
-            soup = fetcher_response.soup
-            if not soup:
-                return self.create_response(errors=["No HTML content available"])
-                
-            # Find all JSON-LD script tags
-            script_tags = soup.find_all("script", type="application/ld+json")
-            
-            if not script_tags:
-                return self.create_response(errors=["No JSON-LD script tags found"])
-                
-            # Extract and parse JSON-LD data from all script tags
-            for script in script_tags:
-                if not script.string:
-                    continue
-                    
-                try:
-                    data = json.loads(find_largest_json_dict(script.string))
-                    
-                    # Handle different JSON-LD structures
-                    
-                    # If it's a list, get the first item
-                    if isinstance(data, list) and data:
-                        data = data[0]
-                    
-                    # If it has a mainEntity field, use that
-                    if isinstance(data, dict) and 'mainEntity' in data:
-                        data = data['mainEntity']
-                    
-                    # If it has a @graph field, process the graph structure
-                    if isinstance(data, dict) and '@graph' in data and isinstance(data['@graph'], list):
-                        metadata = self._process_jsonld_graph(data['@graph'])
-                        if metadata:
-                            return self.create_response(metadata=metadata)
-                        
-                    # Only process if it's a scholarly article type
-                    if isinstance(data, dict) and self._is_scholarly_content(data):
-                        metadata = self._transform_jsonld_to_metadata(data)
-                        return self.create_response(metadata=metadata)
-                except (json.JSONDecodeError, Exception) as ex:
-                    print(f"Error processing JSON-LD script: {ex}")
-                    continue
-            
-            return self.create_response(errors=["No valid JSON-LD data found"])
-        except Exception as e:
-            # If extraction fails, return error response
-            url = fetcher_response.article_metadata.get("url", "unknown")
+        # Get the soup object from the fetcher response
+        soup = fetcher_response.soup
+        if not soup:
             return self.create_response(
-                errors=[f"Error extracting JSON-LD metadata from {url}: {str(e)}"]
+                fetcher_response=fetcher_response,
+                errors=[{"NoContentError": "No HTML content available"}]
             )
+            
+        # Find all JSON-LD script tags
+        script_tags = soup.find_all("script", type="application/ld+json")
+        
+        if not script_tags:
+            return self.create_response(
+                fetcher_response=fetcher_response,
+                errors=[{"NoScriptTagsError": "No JSON-LD script tags found"}]
+            )
+            
+        # Extract and parse JSON-LD data from all script tags
+        for script in script_tags:
+            if not script.string:
+                continue
+                
+            try:
+                data = json.loads(find_largest_json_dict(script.string))
+                
+                # Handle different JSON-LD structures
+                
+                # If it's a list, get the first item
+                if isinstance(data, list) and data:
+                    data = data[0]
+                
+                # If it has a mainEntity field, use that
+                if isinstance(data, dict) and 'mainEntity' in data:
+                    data = data['mainEntity']
+                
+                # If it has a @graph field, process the graph structure
+                if isinstance(data, dict) and '@graph' in data and isinstance(data['@graph'], list):
+                    metadata = self._process_jsonld_graph(data['@graph'])
+                    if metadata:
+                        return self.create_response(fetcher_response=fetcher_response, metadata=metadata)
+                    
+                # Only process if it's a scholarly article type
+                if isinstance(data, dict) and self._is_scholarly_content(data):
+                    metadata = self._transform_jsonld_to_metadata(data)
+                    return self.create_response(fetcher_response=fetcher_response, metadata=metadata)
+            except json.JSONDecodeError as ex:
+                # Continue to next script tag if this one fails
+                continue
+            except Exception as ex:
+                # Continue to next script tag if this one fails
+                continue
+        
+        return self.create_response(
+            fetcher_response=fetcher_response,
+            errors=[{"NoValidDataError": "No valid JSON-LD data found"}]
+        )
             
     def _process_jsonld_graph(self, graph: list[dict[str, Any]]) -> dict[str, Any] | None:
         """
