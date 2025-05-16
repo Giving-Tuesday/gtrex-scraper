@@ -31,7 +31,8 @@ class FallbackFetcher(BaseFetcher):
     """
     PLAYWRIGHT_ONLY_DOMAINS = [
         "osf.io",
-        "apha.confex.com",        
+        "apha.confex.com",
+        "europepmc.org"        
     ]
 
     def __init__(self, cache_update_callback=None, use_proxy=None):
