@@ -59,7 +59,7 @@ The package has been refactored from a flat structure to a modular, component-ba
 
 Clone the repository
 ```bash
-git clone --recurse-submodules git@github.com:AliSamani00/scraper.git
+git clone --recurse-submodules git@github.com:Giving-Tuesday/gtrex-scraper.git
 cd gtrex-scraper
 ```
 
