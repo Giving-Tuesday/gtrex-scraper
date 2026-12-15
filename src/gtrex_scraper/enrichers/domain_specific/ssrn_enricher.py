@@ -11,7 +11,7 @@ from typing import Any
 import pandas as pd
 
 from gtrex_scraper.core.priorities import PRIORITY_SSRN
-from gtrex_scraper.utils import has_value
+from gtrex_scraper.utils import has_value, url_host_matches
 
 from ..base_enricher import BaseEnricher
 
@@ -48,7 +48,7 @@ class SSRNEnricher(BaseEnricher):
             
         # Also check the URL directly if domain isn't specified
         if metadata and "url" in metadata and isinstance(metadata["url"], str):
-            return "papers.ssrn.com" in metadata["url"]
+            return url_host_matches(metadata["url"], "papers.ssrn.com")
             
         return False
     
