@@ -25,10 +25,6 @@ fi
 echo "Installing project dependencies..."
 poetry install
 
-# Enable widgets
-echo "Enabling widgets..."
-poetry run enable-widgets
-
 # Apply the patch to fix the config package version
 echo "Checking translation-server patch status..."
 cd translation-server
