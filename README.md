@@ -4,6 +4,8 @@
 
 A Python package for extracting, enriching, and analyzing metadata from scholarly articles across various sources.
 
+> **Untested after dependency upgrade (December 2026).** The dependencies were upgraded to clear Dependabot security alerts: notebook 6 → 7, lxml 5 → 6, Pillow 11 → 13, plus a fresh `poetry.lock`. All modules still import, but `notebooks/Tutorial.ipynb` has not been run end to end since then. That run needs Oxylabs and OpenAI credentials in `.env` and a running Zotero translation server. Run the tutorial and remove this note once it passes.
+
 ## Overview
 
 GTRex Scraper is a powerful tool designed to search for academic articles, extract metadata from various sources, and enrich it with additional information from external APIs. The package has been completely refactored from its previous version to provide a more modular, extensible, and maintainable architecture.
