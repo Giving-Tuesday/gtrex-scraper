@@ -94,6 +94,25 @@ def extract_domain(url: str) -> str:
     except Exception:
         return ""
 
+def url_host_matches(url: str, domain: str) -> bool:
+    """
+    Return True if the URL's host is `domain` or a subdomain of it.
+
+    Compares the parsed hostname, not a substring of the URL, so
+    "https://evil.com/?jstor.org" and "https://notjstor.org" do not match
+    "jstor.org", while "https://www.jstor.org/stable/123" does.
+    """
+    if not isinstance(url, str):
+        return False
+    try:
+        host = urlparse(url).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    domain = domain.lower()
+    return host == domain or host.endswith("." + domain)
+
 def extract_doi(text: str) -> str | None:
     """
     Extract a DOI from a string using a regular expression.

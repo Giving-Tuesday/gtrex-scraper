@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from gtrex_scraper.core.priorities import PRIORITY_JSTOR
+from gtrex_scraper.utils import url_host_matches
 
 from ..base_enricher import BaseEnricher
 
@@ -44,8 +45,7 @@ class JSTOREnricher(BaseEnricher):
             
         # Also check the URL directly if domain isn't specified
         if metadata and "url" in metadata and isinstance(metadata["url"], str):
-            has_jstor = "jstor.org" in metadata["url"]
-            return has_jstor
+            return url_host_matches(metadata["url"], "jstor.org")
             
         return False
     

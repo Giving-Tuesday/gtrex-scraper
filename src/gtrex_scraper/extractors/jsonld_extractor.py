@@ -4,10 +4,11 @@ Extracts metadata from JSON-LD script tags in HTML.
 
 import json
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 from gtrex_scraper.core.priorities import PRIORITY_JSONLD
 from gtrex_scraper.models import ExtractorResponse, FetcherResponse
-from gtrex_scraper.utils import find_largest_json_dict
+from gtrex_scraper.utils import find_largest_json_dict, url_host_matches
 
 from .base_extractor import BaseExtractor, handle_extractor_exceptions
 
@@ -249,11 +250,16 @@ class JsonLdExtractor(BaseExtractor):
         metadata['date'] = data.get('datePublished')
         
         # Extract DOI
-        doi_url = data.get('url') or data.get('sameAs', '')
-        if 'doi.org/' in doi_url:
-            metadata['doi'] = doi_url.split('doi.org/')[-1]
-        elif 'dx.doi.org/' in doi_url:
-            metadata['doi'] = doi_url.split('dx.doi.org/')[-1]
+        # Take the first url/sameAs entry hosted on doi.org (or dx.doi.org);
+        # sameAs may be a single string or a list.
+        same_as = data.get('sameAs') or []
+        candidates = [data.get('url')] + (same_as if isinstance(same_as, list) else [same_as])
+        for candidate in candidates:
+            if url_host_matches(candidate, 'doi.org'):
+                doi = unquote(urlparse(candidate).path).lstrip('/')
+                if doi:
+                    metadata['doi'] = doi
+                    break
         
         # Extract URL
         metadata['url'] = data.get('url')

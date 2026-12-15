@@ -29,6 +29,7 @@ from .utils import (
     is_empty_or_nan,
     load_dotenv,
     normalize,
+    url_host_matches,
     validate_doi_field,
 )
 
@@ -57,4 +58,5 @@ __all__ = [
     "compare_text_similarity",
     "classify_all_rows",
     "validate_doi_field",
+    "url_host_matches",
 ]
